@@ -46,6 +46,8 @@ async def test_the_logbook_names_the_door_behind_an_incident(hass, hass_ws_clien
 async def test_each_change_carries_its_own_cause(hass, freezer):
     """The tier rises under the change that raised it; the alarm trigger, a minute later, under the change that took
     the incident to alarm; the house mode under the person who came home, or the action that forced it."""
+    # By day: in the night window the back door alone scores deter, not verify.
+    freezer.move_to("2026-10-19 12:00:00-07:00")
     await setup_siem(hass)
     back, kitchen, front = Context(), Context(), Context()
     flip(hass, "binary_sensor.back_door", context=back)
