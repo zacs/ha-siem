@@ -115,4 +115,9 @@ def test_appliances_that_run_on_their_own():
     assert not runs_on_its_own("sensor.tv_power", "Living Room TV")
     assert not runs_on_its_own("sensor.kettle_power", "Upstairs Kettle"), "ups only as a word of its own"
     assert not runs_on_its_own("sensor.coffee_maker_power")
+    # A media or AV rack is a TV and an amplifier someone switches on; a server rack still says server.
+    assert not runs_on_its_own("sensor.media_rack_power", "AV Rack")
+    assert runs_on_its_own("sensor.rack_power", "Server Rack")
+    assert runs_on_its_own(None, "Ice Maker") and runs_on_its_own(None, "Water Softener") and runs_on_its_own(None, "Sump")
+    assert not runs_on_its_own(None, "Office Lamp"), "ice only as a word of its own"
 

@@ -20,11 +20,13 @@ MAIL_WORDS: tuple[str, ...] = ("mail", "letterbox", "letter box", "postbox", "po
 # Things outside the house that you open, matched at the start of a word: "Garden Shed", not "Finished Basement".
 OUTDOOR_THING_WORDS: tuple[str, ...] = ("shed", "storage", "barn", "outbuilding", *MAIL_WORDS)
 # Appliances that switch themselves on, as whole words of a power sensor's name or its device's: a fridge's compressor,
-# a water heater keeping its tank hot, a sump pump. Their power says nothing about a person.
+# a water heater keeping its tank hot, a sump pump. Their power says nothing about a person. Not "rack": a media or AV
+# rack is a TV and an amplifier someone switches on, and a server rack says "server".
 RUNS_ON_ITS_OWN_WORDS: tuple[str, ...] = (
     "fridge", "fridges", "minifridge", "freezer", "freezers", "refrigerator", "refrigerators", "kegerator", "cooler",
-    "heater", "heaters", "boiler", "furnace", "hvac", "ac", "aircon", "conditioner", "dehumidifier", "humidifier",
-    "pump", "pumps", "compressor", "aquarium", "ups", "server", "servers", "rack", "nas", "router", "modem",
+    "icemaker", "ice", "heater", "heaters", "boiler", "furnace", "hvac", "ac", "aircon", "conditioner", "dehumidifier",
+    "humidifier", "softener", "pump", "pumps", "sump", "compressor", "aquarium", "ups", "server", "servers", "nas",
+    "router", "modem",
 )
 EXTERIOR_AREA_KEYWORDS: tuple[str, ...] = (
     "yard", "driveway", "porch", "patio", "outside", "outdoor", "exterior", "garden", "deck", "balcony", "pool",
