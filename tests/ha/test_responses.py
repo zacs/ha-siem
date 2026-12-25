@@ -65,12 +65,12 @@ async def test_verify_alerts_again_when_the_score_doubles(hass, freezer, siem_ev
     flip(hass, "binary_sensor.yard_gate")
     await hass.async_block_till_done()
     assert [n["message"].splitlines()[0] for n in notifications(siem_events, "verify")] == ["Score 30, house vacant."]
-    flip(hass, "sensor.water_flow", "5")
+    flip(hass, "binary_sensor.fridge_door")
     await hass.async_block_till_done()
     await tick(hass, freezer, 1)
     again = notifications(siem_events, "verify")
     assert len(again) == 2 and again[1]["again"] is True
-    assert again[1]["message"].splitlines()[0] == "Score 60, house vacant, score doubled since the last alert."
+    assert again[1]["message"].splitlines()[0] == "Score 70, house vacant, score doubled since the last alert."
 
 
 async def test_the_alarm_panel_is_never_touched(hass, freezer, siem_events, service_calls):
@@ -86,7 +86,7 @@ async def test_the_alarm_panel_is_never_touched(hass, freezer, siem_events, serv
     assert hass.states.get("sensor.siem_recommended_alarm_mode").state == "armed_away"
     # The recommendation is a sensor for your own automations; SIEM never calls the panel or a notify service.
     assert not [call for call in service_calls if call[0] in ACTION_DOMAINS]
-    assert {n["category"] for n in notifications(siem_events)} <= {"verify", "deter", "alarm", "break_glass", "digest"}
+    assert {n["category"] for n in notifications(siem_events)} <= {"verify", "deter", "alarm", "break_glass", "digest", "house_mode"}
 
 
 async def test_digest_falls_back_to_counts_without_an_ai_task(hass, freezer, siem_events):

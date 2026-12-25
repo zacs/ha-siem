@@ -12,6 +12,7 @@ from custom_components.siem.core.entities import (
     is_person_detector,
     occupancy_candidates,
     opening_kind,
+    runs_on_its_own,
     split_openings,
 )
 
@@ -104,3 +105,14 @@ def test_resident_expansion_reads_person_attributes():
     assert residents.user_ids == ["u-alice"]
     # Each tracker's person, the first to list it: a shared car belongs to whoever has it first.
     assert residents.owners == {"device_tracker.alice_phone": "person.alice", "device_tracker.car": "person.alice"}
+
+
+def test_appliances_that_run_on_their_own():
+    assert runs_on_its_own("sensor.laundry_room_hot_water_heater_power", "Power")
+    assert runs_on_its_own("sensor.kitchen_refrigerator_electric_consumption_w")
+    assert runs_on_its_own("sensor.plug_3_power", None, "Garage Freezer")
+    assert runs_on_its_own("sensor.basement_sump_pump_power")
+    assert not runs_on_its_own("sensor.tv_power", "Living Room TV")
+    assert not runs_on_its_own("sensor.kettle_power", "Upstairs Kettle"), "ups only as a word of its own"
+    assert not runs_on_its_own("sensor.coffee_maker_power")
+

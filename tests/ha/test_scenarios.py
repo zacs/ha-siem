@@ -17,6 +17,7 @@ from homeassistant.core import Context, ServiceCall, callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -38,6 +39,7 @@ ENTITIES: dict[str, tuple[str | None, str | None, str, str, str | None]] = {
     "binary_sensor.kitchen_presence": ("kitchen", "presence", "Kitchen Presence", "off", "occupancy"),
     "binary_sensor.back_door": ("kitchen", "door", "Back Door", "off", "perimeter"),
     "binary_sensor.fridge_door": ("kitchen", "door", "Fridge Door", "off", "interior_doors"),
+    "cover.kitchen_blinds": ("kitchen", "blind", "Kitchen Blinds", "open", None),
     "light.kitchen": ("kitchen", None, "Kitchen Light", "off", "lights"),
     "sensor.kettle_power": ("kitchen", "power", "Kettle Power", "0", "power"),
     "binary_sensor.bedroom_motion": ("bedroom", "motion", "Bedroom Motion", "off", "occupancy"),
@@ -189,8 +191,8 @@ class House:
 
     @property
     def alerts(self) -> list[str]:
-        """The siem_notification categories so far, in order, digests aside."""
-        return [n["category"] for n in notifications(self.events) if n["category"] != "digest"]
+        """The siem_notification categories so far, in order, digests and house mode changes aside."""
+        return [n["category"] for n in notifications(self.events) if n["category"] not in ("digest", "house_mode")]
 
     def rules(self) -> list[str]:
         incident = self.coordinator.engine.current
@@ -243,6 +245,7 @@ async def house(hass, freezer, siem_events):
     hass.services.async_register("scenario", "area_on", area_on)
     hass.services.async_register("lock", "unlock", device("lock.front_door", "unlocked"))
     hass.services.async_register("cover", "open_cover", device("cover.garage", "open"))
+    hass.services.async_register("cover", "close_cover", device("cover.kitchen_blinds", "closed"))
 
     async def load(
         *,
@@ -1456,21 +1459,21 @@ async def test_a_zwave_restart(house, freezer):
 
 
 async def test_sensors_dropping_out_one_by_one_count_once(house, freezer):
-    """The Zigbee stick dies and its sensors drop out a minute apart. That's one sensor going offline for the
-    incident, not five: a verify, never the alarm and the siren."""
+    """The Zigbee stick dies and its sensors drop out a minute apart. The first one alone stays below verify; the
+    others count two thirds as much again, once, not four times: a verify, never the alarm and the siren."""
     home = await house()
     await home.vacation()
     for entity_id in ("binary_sensor.back_door", "binary_sensor.front_door", "binary_sensor.hall_motion", "binary_sensor.kitchen_presence", "binary_sensor.bedroom_motion"):
         await home.physical(entity_id, "unavailable")
         await home.wait(60)
     await home.wait(10 * 60)
-    assert home.rules().count("sensor_offline") == 1
+    assert home.rules().count("sensor_offline") == 2
     assert home.alerts == ["verify"] and not home.trigger_seen
 
 
 async def test_a_flaky_sensor_counts_once_an_hour(house, freezer):
-    """The bedroom window's sensor drops out for three minutes every ten. It counts once an hour, not every time,
-    so the score never builds past verify."""
+    """The bedroom window's sensor drops out for three minutes every ten. One sensor alone is below verify, and it
+    counts once an hour, not every time, so it never alerts at all."""
     home = await house()
     await home.vacation()
     for _ in range(12):
@@ -1478,7 +1481,7 @@ async def test_a_flaky_sensor_counts_once_an_hour(house, freezer):
         await home.wait(3 * 60)
         await home.physical("binary_sensor.bedroom_window", "off")
         await home.wait(7 * 60)
-    assert set(home.alerts) == {"verify"} and len(home.alerts) <= 2
+    assert home.alerts == []
 
 
 async def test_a_sensor_that_died_before_a_restart_is_still_reported(house, freezer):
@@ -1498,6 +1501,87 @@ async def test_a_sensor_that_died_before_a_restart_is_still_reported(house, free
     assert home.rules() == ["sensor_offline"]
     await home.wait(3600)
     assert "break_glass" in home.alerts
+
+
+async def test_sensors_that_died_while_you_were_home_are_a_repair_job(house, freezer):
+    """The bedroom motion sensor's battery dies on Monday; on Tuesday everyone leaves. That isn't someone breaking
+    in: no break glass when the house empties, and the digest says which sensors are down."""
+    home = await house()
+    await home.physical("binary_sensor.bedroom_motion", "unavailable")
+    await home.wait(3 * 3600)
+    await home.vacation()
+    await home.wait(3 * 3600)
+    assert home.alerts == []
+    digest = await home.hass.services.async_call("siem", "run_digest", {"preview": True}, blocking=True, return_response=True)
+    assert "Unavailable, so SIEM can't see through them: Bedroom Motion (since Oct 19, 12:00)." in digest["message"]
+
+
+async def test_a_restart_does_not_make_an_old_outage_news_again(house, freezer):
+    """On vacation the back door's sensor dies: one break glass an hour later. Home Assistant restarts that night
+    with the sensor still dead: it is the same outage, not news."""
+    home = await house()
+    await home.vacation()
+    await home.physical("binary_sensor.back_door", "unavailable")
+    await home.wait(2 * 3600)
+    assert home.alerts == ["break_glass"], "one sensor alone is below verify; the outage in an empty house is told once"
+    hass = home.hass
+    assert await hass.config_entries.async_unload(home.entry.entry_id)
+    assert await hass.config_entries.async_setup(home.entry.entry_id)
+    await hass.async_block_till_done()
+    await home.wait(3 * 3600)
+    assert home.alerts == ["break_glass"]
+    await home.physical("binary_sensor.back_door", "off")
+    await home.physical("binary_sensor.back_door", "unavailable")
+    await home.wait(2 * 3600)
+    assert home.alerts == ["break_glass", "break_glass"], "back and gone again is a new outage"
+
+
+async def test_an_entity_removed_from_home_assistant_is_left_out(house, freezer):
+    """You took the hall motion sensor out of Home Assistant but not out of SIEM. It isn't offline, it's gone:
+    nothing scores and nothing breaks glass, and a repair says to take it out of SIEM's settings."""
+    home = await house()
+    hass = home.hass
+    er.async_get(hass).async_remove("binary_sensor.hall_motion")
+    hass.states.async_remove("binary_sensor.hall_motion")
+    assert await hass.config_entries.async_reload(home.entry.entry_id)
+    await hass.async_block_till_done()
+    await home.vacation()
+    await home.wait(3 * 3600)
+    assert home.alerts == [] and home.rules() == []
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, f"missing_entities_{home.entry.entry_id}")
+    assert issue is not None and "binary_sensor.hall_motion" in issue.translation_placeholders["entities"]
+
+
+async def test_motion_from_blinds_home_assistant_moved(house, freezer):
+    """An automation closes the kitchen blinds at sunset in an empty house, and the presence sensor sees them move.
+    That's Home Assistant's doing. Someone in the kitchen a few minutes later still counts."""
+    home = await house()
+    await home.vacation()
+    await home.hass.services.async_call("cover", "close_cover", {"entity_id": "cover.kitchen_blinds"}, blocking=True, context=Context())
+    await home.wait(6)
+    await home.physical("binary_sensor.kitchen_presence", "on")
+    await home.wait(60)
+    await home.physical("binary_sensor.kitchen_presence", "off")
+    assert home.alerts == [] and home.rules() == []
+    await home.wait(5 * 60)
+    await home.physical("binary_sensor.kitchen_presence", "on")
+    assert home.rules() == ["interior_occupied"]
+
+
+async def test_a_guest_leaving_is_announced(house, freezer):
+    """The friend who stays over sometimes comes by while you're away, then leaves: guest mode holds half an hour
+    for their phone, then the house is vacant, and a house mode notification says so."""
+    home = await house()
+    await home.vacation()
+    await home.physical("device_tracker.friend_phone", "home")
+    assert home.mode == "guest"
+    await home.physical("device_tracker.friend_phone", "not_home")
+    for _ in range(31):
+        await home.wait(60)
+    assert home.mode == "vacant"
+    changes = notifications(home.events, "house_mode")
+    assert changes and changes[-1]["previous_house_mode"] == "guest" and changes[-1]["house_mode"] == "vacant"
+    assert changes[-1]["message"].startswith("Guest to vacant: ")
 
 
 async def test_a_long_outage_on_vacation(house, freezer):

@@ -7,11 +7,67 @@ the [releases page](https://github.com/zacs/ha-siem/releases).
 
 ### Added
 
+- **A notification whenever who is home changes.** `siem_notification` with
+  category `house_mode` fires each time the house mode changes (family,
+  guest, service or vacant), saying from what to what and why: *Guest to
+  vacant: nobody is home*, *Vacant to guest: someone let in with a code is
+  inside*. The phone blueprint and package push it by default; Mattermost
+  posts it.
 - **The logbook says what made SIEM change.** *What happened* on a change of
   the incident, the tier, the alarm trigger, the house mode or night names the
   sensor, person or action behind it, instead of "No cause was recorded". The
   alarm trigger names what took the incident to alarm. An automation following
   one of SIEM's sensors keeps the whole chain in its trace.
+
+### Changed
+
+- **Appliances, water and house power only back up other signs.** A fridge's
+  compressor, a water heater keeping its tank hot or an ice maker filling no
+  longer opens an incident in an empty house. `appliance_on`, `water_flow`
+  and `load_residual` add to an incident only once something in it says a
+  person may be inside (a door, someone in a room, a light at the switch),
+  and appliances and water now score 15 instead of 35 and 30.
+- **Power sensors that run on their own are ignored.** One whose name, or its
+  device's, reads as a fridge, freezer, heater, boiler, pump, dehumidifier
+  and the like never scores, even if picked. Setup no longer suggests every
+  power sensor in a room; pick the few that people switch on.
+- **A Wi-Fi motion sensor at a door only adds to an incident.** One that
+  fires every few minutes with nobody there no longer keeps an incident open
+  all day for anything else to add to.
+- **One sensor going offline stays below verify.** `sensor_offline` scores
+  15; several in the same incident (a hub dying) add up to a verify, as
+  before. A flaky sensor no longer sends a verify an hour.
+- **Weak occupancy sources only add to an incident where someone may be
+  inside,** as the docs said, not to any open incident.
+
+### Fixed
+
+- **Break glass for sensors that were already dead.** A sensor that went
+  unavailable while people were home no longer sets off a break-glass message
+  the moment the house empties; only one that goes while it's empty does.
+  The digest lists every unavailable sensor and since when instead.
+- **Restarts made old outages news again.** Outages are remembered across
+  restarts and reloads, so a sensor that was already dead (and already told
+  about) isn't counted or told about again.
+- **Entities removed from Home Assistant counted as offline.** An entity
+  that's gone, disabled, or no longer provided by its integration is left
+  out, and a repair lists it so you can take it out of SIEM's settings.
+- **One presence sensor's radars corroborated each other.** The sensors of
+  one device count as one source, so an mmWave sensor's still-target and
+  moving-target entities no longer multiply its own points by 1.3.
+- **Chains in the wrong order.** An entry now amplifies someone in a room
+  only if it came first: a door's Wi-Fi motion after someone was already
+  inside no longer multiplies their next minutes by 1.5.
+- **Blinds set off motion sensors.** Motion in a room where Home Assistant
+  moved the blinds or shades in the last two minutes doesn't count.
+- **A thumb-turn at night, then the door.** A lock unlocked by hand at night
+  with someone home is someone up inside, so the door opening after it is
+  them going out, not a deter.
+- **Arrivals through another zone.** A phone that passed through a nearby
+  zone on the way home is counted as away since it left home, so its arrival
+  takes the points off again.
+- **Light groups and scenes.** The member lights of a group or scene Home
+  Assistant switched no longer look like a hand on the switch.
 
 ## 0.0.6
 

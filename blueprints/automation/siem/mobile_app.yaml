@@ -24,7 +24,7 @@ blueprint:
     categories:
       name: Alerts
       description: Which of SIEM's alerts to push.
-      default: [verify, deter, alarm, break_glass]
+      default: [verify, deter, alarm, break_glass, house_mode]
       selector:
         select:
           multiple: true
@@ -37,6 +37,8 @@ blueprint:
               value: alarm
             - label: Break glass
               value: break_glass
+            - label: House mode changes
+              value: house_mode
             - label: Digest
               value: digest
 

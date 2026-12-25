@@ -56,20 +56,40 @@ DEFAULT_RULES: dict[str, Rule] = {
         _rule("exterior_door_opened", TAG_EXTERIOR, (40, 0, 0, 0, 40), "An exterior door or window opened"),
         _rule("gate_opened", TAG_EXTERIOR, (30, 0, 0, 0, 30), "A gate opened"),
         _rule("outbuilding_opened", TAG_EXTERIOR, (30, 0, 0, 0, 30), "A shed, storage box or the like outside the house opened"),
-        _rule("door_csi_motion", TAG_EXTERIOR, (5, 0, 0, 0, 5), "Someone was at a door that did not open"),
+        _rule("door_csi_motion", TAG_EXTERIOR, (5, 0, 0, 0, 5), "Someone was at a door that did not open"),  # see CORROBORATING
         _rule("exterior_occupied", TAG_EXTERIOR, (10, 0, 0, 0, 10), "Someone is outside"),
         _rule("interior_occupied", TAG_INTERIOR, (50, 0, 0, 0, 50), "Someone is in a room"),
         _rule("interior_door_opened", TAG_INTERIOR, (40, 0, 0, 0, 40), "A fridge, cabinet, drawer or closet opened"),
         _rule("light_physical", TAG_INTERIOR, (45, 0, 0, 0, 45), "A light was turned on at the switch"),
-        _rule("appliance_on", TAG_INTERIOR, (35, 0, 0, 0, 35), "An appliance turned on"),
-        _rule("water_flow", TAG_INTERIOR, (30, 0, 0, 0, 30), "Water is running"),
+        # Appliances, water and power only back up other signs: a fridge, a water heater or an ice maker runs on its
+        # own, so on their own they never open an incident, and they score low (see CORROBORATING).
+        _rule("appliance_on", TAG_INTERIOR, (15, 0, 0, 0, 15), "An appliance turned on"),
+        _rule("water_flow", TAG_INTERIOR, (15, 0, 0, 0, 15), "Water is running"),
         _rule("load_residual", TAG_INTERIOR, (10, 0, 0, 0, 0), "The house is drawing power nothing explains"),
         _rule("manual_unlock", TAG_PERIMETER, (60, 0, 0, 0, 0), "A lock was unlocked by hand"),
         _rule("pin_not_allowed", TAG_PERIMETER, (30, 30, 30, 20, 20), "A lock was unlocked with a code that is disabled"),
         _rule("keypad_lockout", TAG_PERIMETER, (40, 40, 40, 30, 30), "A keypad locked out after bad codes"),
-        _rule("sensor_offline", TAG_TAMPER, (20, 0, 0, 0, 0), "A sensor went offline"),
+        # Below verify: one sensor dropping out is usually a battery or the Wi-Fi. Several going together add up to a
+        # verify (see OFFLINE_MORE_SHARE), and an outage while the house is empty is a break glass after an hour.
+        _rule("sensor_offline", TAG_TAMPER, (15, 0, 0, 0, 0), "A sensor went offline"),
     )
 }
+
+# Rules that say someone may be inside the house.
+INSIDE_EVIDENCE: frozenset[str] = frozenset(
+    {"exterior_door_opened", "interior_occupied", "interior_door_opened", "light_physical", "manual_unlock", "pin_not_allowed"}
+)
+# Rules that only back up other signs: they never open an incident, and add to one only once it holds one of the rules
+# they need. Appliances, water and power switch themselves on, so they need someone inside first. A Wi-Fi motion
+# sensor at a door is easily fooled, so it needs someone seen, a gate, a door or a lock first.
+CORROBORATING: dict[str, frozenset[str]] = {
+    "appliance_on": INSIDE_EVIDENCE,
+    "water_flow": INSIDE_EVIDENCE,
+    "load_residual": INSIDE_EVIDENCE,
+    "door_csi_motion": INSIDE_EVIDENCE | {"gate_opened", "outbuilding_opened", "exterior_occupied", "keypad_lockout"},
+}
+# More sensors going offline in the same incident, after the first: two thirds as much again, once.
+OFFLINE_MORE_SHARE = 2 / 3
 
 SUPPRESSOR_FAMILY_ARRIVAL = -60.0
 SUPPRESSOR_LET_IN = -40.0

@@ -1,4 +1,4 @@
-"""HA Store persistence: weights, incidents, digest timestamp, house mode override, and whoever was let in."""
+"""HA Store persistence: weights, incidents, digest timestamp, house mode override, whoever was let in, and outages."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ STORAGE_VERSION = 1
 SAVE_DELAY = 5
 MAX_INCIDENTS = 200
 MAX_WEIGHT_CHANGES = 200
-KEYS = ("weights", "incidents", "weight_changes", "last_digest", "override", "override_since", "label_webhook", "house_mode")
+KEYS = ("weights", "incidents", "weight_changes", "last_digest", "override", "override_since", "label_webhook", "house_mode", "offline", "empty_since")
 
 
 class SiemStore:
@@ -33,6 +33,10 @@ class SiemStore:
         self.label_webhook: str | None = None
         # The house mode machine's state that a restart must not forget: guests let in, the guest clock, the lingers.
         self.house_mode: dict[str, Any] = {}
+        # Sensors unavailable, and whether they were counted and told about, so a restart doesn't make them news again;
+        # and when the house last emptied, which says whether a sensor went while nobody was home.
+        self.offline: dict[str, Any] = {}
+        self.empty_since: float | None = None
 
     async def async_load(self) -> None:
         """Load the file, tolerating a missing or partial one."""
@@ -47,6 +51,9 @@ class SiemStore:
         self.override_since = data.get("override_since") if self.override else None
         self.label_webhook = data.get("label_webhook")
         self.house_mode = dict(data.get("house_mode") or {})
+        self.offline = dict(data.get("offline") or {})
+        empty_since = data.get("empty_since")
+        self.empty_since = float(empty_since) if isinstance(empty_since, (int, float)) and not isinstance(empty_since, bool) else None
 
     def _data(self) -> dict[str, Any]:
         return {key: getattr(self, key) for key in KEYS}

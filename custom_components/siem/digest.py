@@ -20,8 +20,9 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 INSTRUCTIONS = (
     "You are the daily security digest for a house. Below is JSON with the incidents, their labels and the rule "
-    "weight changes since the previous digest. Write exactly five short lines: what happened, what was labelled, "
-    "what changed in the weights, anything worth checking, and one sentence of overall assessment.\n\n"
+    "weight changes since the previous digest, and the sensors that are unavailable. Write exactly five short lines: "
+    "what happened, what was labelled, what changed in the weights, anything worth checking, and one sentence of "
+    "overall assessment.\n\n"
 )
 
 
@@ -77,6 +78,7 @@ class DigestRunner:
         since = self._last_run()
         incidents = list(c.store.incidents) + ([c.engine.current.as_dict()] if c.engine.current else [])
         summary = summarize_window(incidents, c.store.weight_changes, since, now)
+        health = c.sensor_health()
         if not preview:
             c.store.last_digest = now.isoformat()
             c.store.async_schedule_save()
@@ -87,7 +89,7 @@ class DigestRunner:
         if quiet:
             text = f"Quiet since {since.strftime('%Y-%m-%d %H:%M') if since else 'setup'}."
         else:
-            text, written_by = await self._async_generate(summary, ai_task or c.responses.get(CONF_AI_TASK))
+            text, written_by = await self._async_generate({**summary, "sensors_unavailable": health["unavailable"]}, ai_task or c.responses.get(CONF_AI_TASK))
         counts = {key: summary[key] for key in ("since", "until", "incident_count", "labels")}
         forced = c.modes.override is not None
         digest = {
@@ -98,10 +100,20 @@ class DigestRunner:
             "forced": forced,
             "forced_since": c.store.override_since if forced else None,
         }
-        text = f"{text}\n\n{self._mode_line()}"
+        text = "\n\n".join([text, self._mode_line(), *self._health_lines(health)])
         if not preview:
             c.alerts.fire(CATEGORY_DIGEST, "SIEM digest", text, summary=digest)
         return {"message": text, "ai_task_entity": written_by, "summary": digest}
+
+    @staticmethod
+    def _health_lines(health: dict[str, list[str]]) -> list[str]:
+        """Say which sensors are down, which SIEM can't see while they are, and which are gone from Home Assistant."""
+        lines = []
+        if health["unavailable"]:
+            lines.append(f"Unavailable, so SIEM can't see through them: {', '.join(health['unavailable'])}.")
+        if health["missing"]:
+            lines.append(f"No longer in Home Assistant, still in SIEM's settings: {', '.join(health['missing'])}. Remove them in Configure.")
+        return lines
 
     def _mode_line(self) -> str:
         """Say what mode the house is in, and remind that a mode forced by hand stays until set back to auto."""

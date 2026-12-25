@@ -41,7 +41,7 @@ async def test_physical_door_opens_a_verify_incident(hass, freezer, service_call
     assert alert["message"].endswith("12:00 Back Door: An exterior door or window opened (+40)")
     assert alert["incident"]["incident_id"] == entry.runtime_data.incident_id
     # Every field is present on every alert, and SIEM itself calls no notify service.
-    assert set(alert) == {"category", "title", "message", "incident", "snapshot", "again", "summary", "label_url"}
+    assert set(alert) == {"category", "title", "message", "incident", "snapshot", "again", "summary", "label_url", "house_mode", "previous_house_mode"}
     assert alert["snapshot"] is None and alert["summary"] is None and alert["again"] is False
     assert not [call for call in service_calls if call[0] in ("notify", "alarm_control_panel")]
 
@@ -133,8 +133,8 @@ async def test_outages_score_once_after_a_grace_period(hass, freezer, siem_event
     await tick(hass, freezer, 90)
     assert scored(entry) == [], "a reload or restart must pass quietly"
     await tick(hass, freezer, 60)
-    # Three sensing entities, one contribution; the light and the plug are not sensors.
-    assert scored(entry) == [("sensor_offline", 20.0, None)]
+    # Three sensing entities, one contribution of 15 and two thirds again; the light and the plug are not sensors.
+    assert scored(entry) == [("sensor_offline", 25.0, None)]
     assert entry.runtime_data.engine.current.contributions[0].detail.startswith("3 sensors unavailable: Back Door, Kitchen Motion, Fridge Door")
     await tick(hass, freezer, 3600)
     glass = notifications(siem_events, "break_glass")
@@ -155,14 +155,34 @@ async def test_one_switch_lighting_a_room_and_contact_bounce_count_once(hass, fr
     assert rules.count("gate_opened") == 1
 
 
-async def test_appliance_and_water_cross_their_thresholds(hass, freezer):
+async def test_appliance_and_water_only_back_up_someone_inside(hass, freezer):
+    """Alone in an empty house they say nothing: things switch themselves on. After a door opens they add up."""
     entry = await setup_siem(hass)
+    hass.states.async_set("sensor.coffee_power", "1200")
+    hass.states.async_set("sensor.water_flow", "4")
+    await hass.async_block_till_done()
+    assert scored(entry) == []
+    hass.states.async_set("sensor.coffee_power", "0")
+    hass.states.async_set("sensor.water_flow", "0")
+    flip(hass, "binary_sensor.back_door")
+    await hass.async_block_till_done()
     for value in ("5", "1100", "1200"):
         hass.states.async_set("sensor.coffee_power", value)
         await hass.async_block_till_done()
     hass.states.async_set("sensor.water_flow", "4")
     await hass.async_block_till_done()
-    assert [r for r, _, _ in scored(entry)] == ["appliance_on", "water_flow"]
+    assert [(r, p) for r, p, _ in scored(entry)] == [("exterior_door_opened", 40.0), ("appliance_on", 15.0), ("water_flow", 15.0)]
+
+
+async def test_a_fridge_or_water_heater_never_counts(hass, freezer):
+    """A power sensor whose name reads as something that switches itself on is not someone using it."""
+    entry = await setup_siem(hass)
+    flip(hass, "binary_sensor.back_door")
+    hass.states.async_set("sensor.coffee_power", "0", {"device_class": "power", "friendly_name": "Kitchen Refrigerator Electric Consumption [W]"})
+    await hass.async_block_till_done()
+    hass.states.async_set("sensor.coffee_power", "180", {"device_class": "power", "friendly_name": "Kitchen Refrigerator Electric Consumption [W]"})
+    await hass.async_block_till_done()
+    assert [r for r, _, _ in scored(entry)] == ["exterior_door_opened"]
 
 
 async def test_guest_mode_from_a_pin_holds_until_a_door_and_busy_power_sensors_are_nobody(hass, freezer):
@@ -265,7 +285,15 @@ async def test_the_house_load_with_an_ev_charger(hass, freezer):
     hass.states.async_set("sensor.house_power", "9300")
     for _ in range(12):
         await tick(hass, freezer, 30)
-    assert [r for r, _, _ in scored(entry)] == ["load_residual"]
+    assert scored(entry) == [], "on its own, unexplained power is the house"
+    hass.states.async_set("sensor.house_power", "7300")
+    for _ in range(12):
+        await tick(hass, freezer, 30)
+    flip(hass, "binary_sensor.back_door")
+    hass.states.async_set("sensor.house_power", "9300")
+    for _ in range(12):
+        await tick(hass, freezer, 30)
+    assert [r for r, _, _ in scored(entry)] == ["exterior_door_opened", "load_residual"]
 
 
 async def test_an_alert_shows_the_latest_events(hass, freezer):

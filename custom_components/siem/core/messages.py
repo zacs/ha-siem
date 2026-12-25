@@ -17,6 +17,17 @@ def alert_title(level: str, room: str | None) -> str:
     return f"SIEM {level}: {room or 'the house'}"
 
 
+def house_mode_title(mode: str) -> str:
+    """Return the title for a house mode change, e.g. ``SIEM: house now vacant``."""
+    return f"SIEM: house now {mode}"
+
+
+def house_mode_message(previous: str, mode: str, reason: str, note: str | None = None) -> str:
+    """Return the body of a house mode change: from what to what, why, and why someone let in stopped counting."""
+    head = f"{previous.capitalize()} to {mode}: {reason}."
+    return f"{head}\nWhoever was let in no longer counts as inside: {note}." if note else head
+
+
 def alert_message(score: float, mode: str, lines: Iterable[str], *, again: bool = False) -> str:
     """Return the body of an incident alert: score, house mode and the latest events."""
     head = f"Score {score:.0f}, house {mode}" + (", score doubled since the last alert." if again else ".")

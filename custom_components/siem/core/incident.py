@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Callable, Mapping, MutableMapping
+from collections.abc import Callable, Iterable, Mapping, MutableMapping
 from dataclasses import dataclass, field
 import secrets
 from typing import Any
@@ -132,10 +132,19 @@ class IncidentEngine:
             return []
         return top_contributors(self.current.contributions, self.weights, now, self.settings.half_life_min, limit)
 
+    def _joinable(self, now: float) -> bool:
+        current = self.current
+        return current is not None and (now - current.last_event <= self.settings.join_window_s or self.score(now) >= self.settings.close_below)
+
+    def open_with(self, rule_ids: Iterable[str], now: float) -> bool:
+        """Return True when the incident a rule scored ``now`` would join already has points from one of ``rule_ids``."""
+        rule_ids = set(rule_ids)
+        return self._joinable(now) and any(c.points > 0 and c.rule_id in rule_ids for c in self.current.contributions)
+
     def _incident_for(self, now: float, mode: str, night: bool, room: str | None, allow_open: bool) -> Incident | None:
         current = self.current
         if current is not None:
-            if now - current.last_event <= self.settings.join_window_s or self.score(now) >= self.settings.close_below:
+            if self._joinable(now):
                 return current
             self._close(current, now)
         if not allow_open:
@@ -182,10 +191,13 @@ class IncidentEngine:
         incident = self._incident_for(now, mode, night, room, allow_open)
         if incident is None:
             return None
+        # A chain is one thing leading to another: the first rule must have come before this rule first scored in the
+        # incident. Someone already in a room when a door sensor fires did not come in through it.
+        first_own = min((c.at for c in incident.contributions if c.points > 0 and c.rule_id == rule_id), default=now)
         previous = [
             c.rule_id
             for c in incident.contributions
-            if c.points > 0 and c.rule_id != rule_id and now - c.at <= self.settings.chain_window_s
+            if c.points > 0 and c.rule_id != rule_id and now - c.at <= self.settings.chain_window_s and c.at <= first_own
         ]
         factor = chain_factor(self._chains, previous, rule_id)
         contribution = Contribution(rule_id, base * factor, now, entity_id, room, detail, factor)

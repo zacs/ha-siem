@@ -10,7 +10,7 @@ from typing import Any
 
 from homeassistant.components import webhook
 from homeassistant.components.lock import LockState
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
     ATTR_AREA_ID,
     ATTR_DEVICE_ID,
@@ -31,6 +31,7 @@ from homeassistant.const import (
 from homeassistant.core import Context, Event, EventStateChangedData, HomeAssistant, State, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.network import NoURLAvailableError
@@ -55,11 +56,15 @@ from .core.locks import (
     pin_disabled,
 )
 from .core.occupancy import STRENGTH_MEDIUM, STRENGTH_WEAK, RoomOccupancy
+from .core.offline import OfflineTracker
 from .core.origin import ContextLRU, is_physical
 from .core.residual import LoadResidualDetector
 from .core.rules import (
+    CORROBORATING,
+    INSIDE_EVIDENCE,
     MODE_VACANT,
     OCCUPIED,
+    OFFLINE_MORE_SHARE,
     SUPPRESSOR_FAMILY_ARRIVAL,
     SUPPRESSOR_LET_IN,
     TAG_EXTERIOR,
@@ -181,6 +186,8 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.recommended_arm: str | None = None
         # The house mode and night _process last announced, which a change first noticed elsewhere is compared with.
         self._processed: tuple[str, bool, bool] | None = None
+        # Why guests let in stopped counting, told with the house mode change it brings, if it brings one.
+        self._mode_note: str | None = None
         self.alarm_trigger = False
         # The context of what SIEM is reacting to, which its entities write their states under (as template and group
         # entities do), so the logbook's "What happened" names the door, the person or the action behind a change. The
@@ -196,12 +203,17 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_inside = -1e12
         self._family_out_until = -1e12
         self._entry_at = -1e12
-        self._offline_since: dict[str, float] = {}
-        self._offline_scored: set[str] = set()
-        self._offline_last: dict[str, float] = {}
-        self._break_glass_sent: set[str] = set()
+        # Sensors that are unavailable, kept across restarts; when the house last emptied; and configured entities that
+        # Home Assistant no longer has, which are left out of everything and listed in a repair.
+        self.offline = OfflineTracker(c.OFFLINE_GRACE_S, c.OFFLINE_RESCORE_S, c.OFFLINE_BREAK_GLASS_S)
+        self.offline.restore(store.offline)
+        self._empty_since: float | None = store.empty_since
+        self.missing: dict[str, str] = {}
+        self._missing_checked = -1e12
         self._cooldown: dict[tuple[str, str], float] = {}
         self._last_arrival = 0.0
+        # When each tracker or person last left home.
+        self._left_home: dict[str, float] = {}
         self._contact_last_on: dict[str, float] = {}
         # The day each mailbox last had its free opening: the mail carrier's.
         self._mail_day: dict[str, date] = {}
@@ -291,12 +303,89 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @callback
     def _seed_offline(self, _hass: HomeAssistant) -> None:
-        """Count sensors that are unavailable, or missing, once Home Assistant has started, from now."""
+        """Once Home Assistant has started, see which sensors are unavailable, and which configured entities are gone.
+
+        A sensor already known to be offline before the restart keeps its outage, counted and told about as it was. One
+        newly unavailable went when its state last changed: on a reload of SIEM, when it really went; after a restart,
+        about when Home Assistant started. An entity Home Assistant no longer has is no outage at all: it is left out,
+        and the repair it raises says to take it out of SIEM's settings.
+        """
         now = self.now()
-        for entity_id, meta in self.meta.items():
-            if meta.get("role") in ent.SENSING_ROLES and ((state := self.hass.states.get(entity_id)) is None or state.state == STATE_UNAVAILABLE):
-                self._offline_since.setdefault(entity_id, now)
+        self._check_missing(now)
+        sensing = [e for e, m in self.meta.items() if m.get("role") in ent.SENSING_ROLES and e not in self.missing]
+        self.offline.keep_only(sensing)
+        for entity_id in sensing:
+            state = self.hass.states.get(entity_id)
+            if state is None or state.state != STATE_UNAVAILABLE:
+                self.offline.back(entity_id)
+            elif self.offline.went_offline(entity_id, min(now, state.last_changed.timestamp())):
                 _LOGGER.debug("%s unavailable at start; counts as offline if it lasts %d minutes", entity_id, c.OFFLINE_GRACE_S // 60)
+            else:
+                _LOGGER.debug("%s still unavailable, as it was before the restart; not news again", entity_id)
+        self._save_offline()
+
+    def _gone(self, entity_id: str) -> str | None:
+        """Return why a configured entity is no longer there to watch, or None while it is.
+
+        Removed from Home Assistant, disabled, or left behind by an integration that is running but no longer provides
+        it (Home Assistant keeps its last state, marked restored). An integration that failed to start is different:
+        its entities are unavailable, which is an outage.
+        """
+        registry = er.async_get(self.hass).async_get(entity_id)
+        state = self.hass.states.get(entity_id)
+        if registry is not None and registry.disabled_by:
+            return "disabled"
+        if state is None:
+            return "removed from Home Assistant" if registry is None else None
+        if state.attributes.get("restored") and registry is not None:
+            config_entry = self.hass.config_entries.async_get_entry(registry.config_entry_id) if registry.config_entry_id else None
+            if config_entry is None or config_entry.state == ConfigEntryState.LOADED:
+                return "no longer provided by its integration"
+        return None
+
+    def _check_missing(self, now: float) -> None:
+        """Find configured entities Home Assistant no longer has, forget their outages, and keep the repair up to date."""
+        self._missing_checked = now
+        missing = {e: why for e in self.meta if (why := self._gone(e))}
+        for entity_id in missing:
+            if self.offline.back(entity_id):
+                self._save_offline()
+        for entity_id in set(self.missing) - set(missing):
+            # Back after all (an integration that set up late, MQTT discovery): watched again, offline if unavailable.
+            state = self.hass.states.get(entity_id)
+            if self.meta.get(entity_id, {}).get("role") in ent.SENSING_ROLES and state is not None and state.state == STATE_UNAVAILABLE:
+                self.offline.went_offline(entity_id, now)
+                self._save_offline()
+        if missing != self.missing:
+            if missing:
+                _LOGGER.warning("SIEM's settings name entities Home Assistant no longer has; they are ignored: %s", ", ".join(f"{e} ({why})" for e, why in missing.items()))
+            self.missing = missing
+        issue_id = f"missing_entities_{self.entry.entry_id}"
+        if missing:
+            listing = "\n".join(f"- `{e}`: {why}" for e, why in sorted(missing.items()))
+            ir.async_create_issue(
+                self.hass, c.DOMAIN, issue_id, is_fixable=False, severity=ir.IssueSeverity.WARNING, translation_key="missing_entities",
+                translation_placeholders={"entities": listing},
+            )
+        else:
+            ir.async_delete_issue(self.hass, c.DOMAIN, issue_id)
+
+    def _save_offline(self) -> None:
+        """Keep the outages across restarts."""
+        state = self.offline.as_dict()
+        if state != self.store.offline:
+            self.store.offline = state
+            self.store.async_schedule_save()
+
+    def sensor_health(self) -> dict[str, list[str]]:
+        """Return the sensors unavailable now, with when they went, and the configured entities that are gone; for the digest."""
+
+        def when(since: float) -> str:
+            local = dt_util.as_local(dt_util.utc_from_timestamp(since))
+            return f"{local:%b} {local.day}, {local:%H:%M}"
+
+        unavailable = [f"{self.entity_name(e)} (since {when(since)})" for e, since in self.offline.offline(self.now())]
+        return {"unavailable": unavailable, "missing": sorted(self.missing)}
 
     async def async_stop(self) -> None:
         """Drop every subscription, close an open incident (announcing it) and flush the store."""
@@ -305,6 +394,7 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._unsubs, self._state_unsub, self._alarm_timer = [], None, None
         self._announce(self.engine.close_open(self.now()))
         self.store.house_mode = self.modes.as_dict()
+        self.store.offline = self.offline.as_dict()
         await self.store.async_save()
 
     def _subscribe(self) -> None:
@@ -339,8 +429,13 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._note_inside(now)
         self.house_mode = self.modes.mode(now)
         self.night = self.modes.night(now)
+        empty_since = (self._empty_since if self._empty_since is not None else now) if self.house_mode == MODE_VACANT else None
+        if empty_since != self._empty_since:
+            self._empty_since = self.store.empty_since = empty_since
+            self.store.async_schedule_save()
         if note := self.modes.note:
             self.modes.note = None
+            self._mode_note = note
             _LOGGER.debug("Guest mode from someone let in no longer held: %s", note)
         self._save_modes()
 
@@ -452,6 +547,9 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         changed = previous != current
         if previous[0] != self.house_mode:
             _LOGGER.debug("House mode %s -> %s", previous[0], self.house_mode)
+            self.alerts.house_mode_changed(previous[0], self._mode_note)
+        # Why someone let in stopped counting only explains the change it came with.
+        self._mode_note = None
         if previous[1] != self.night:
             _LOGGER.debug("Night %s (%s mode)", "starts" if self.night else "ends", self.house_mode)
         if changed:
@@ -496,6 +594,9 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._refresh_mode(now)
         if not gated and (held := self._night_hold(rule_id, now)):
             self._skip(entity_id, rule_id, held)
+            return False
+        if (needs := CORROBORATING.get(rule_id)) is not None and not self.engine.open_with(needs, now):
+            self._skip(entity_id, rule_id, "on its own it says nothing; it only adds to an incident that already has stronger signs")
             return False
         contribution = self.engine.add(
             rule_id, mode=self.house_mode, night=self.night, now=now, entity_id=entity_id, room=room, detail=detail, points=points, allow_open=allow_open
@@ -569,6 +670,20 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _commanded_within(self, key: str | None, now: float, window_s: float) -> bool:
         return key is not None and now - self._commanded.get(key, -1e12) < window_s
 
+    def _names(self, entity_id: str, state: State | None = None) -> list[str | None]:
+        """Return every name an entity goes by: its id, its name and its device's, so "Kitchen Fridge" > "Power" reads."""
+        names: list[str | None] = [entity_id, state.name if state else None]
+        if (entry := er.async_get(self.hass).async_get(entity_id)) is not None:
+            names += [entry.name, entry.original_name]
+            if entry.device_id and (device := dr.async_get(self.hass).async_get(entry.device_id)):
+                names += [device.name_by_user, device.name]
+        return names
+
+    def _device_of(self, entity_id: str) -> str | None:
+        """Return the device an entity belongs to, if any."""
+        entry = er.async_get(self.hass).async_get(entity_id)
+        return entry.device_id if entry is not None else None
+
     def _room_of(self, entity_id: str) -> str | None:
         """Return the configured room (an area) an entity or its device sits in."""
         entry = er.async_get(self.hass).async_get(entity_id)
@@ -605,6 +720,10 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 touched |= async_extract_referenced_entity_ids(self.hass, TargetSelection(target)).indirectly_referenced
             except Exception:  # A target Home Assistant itself would refuse must not cost the letting in below.
                 _LOGGER.debug("Could not resolve the target of %s.%s: %s", domain, service, target, exc_info=True)
+        # A light group or a scene names its members in its own entity_id attribute; they report with their own context.
+        for entity_id in list(touched):
+            if (state := self.hass.states.get(entity_id)) is not None and isinstance(members := state.attributes.get(ATTR_ENTITY_ID), (list, tuple)):
+                touched |= {m for m in members if isinstance(m, str)}
         for entity_id in touched:
             if entity_id in self.meta:
                 self._commanded[entity_id] = now
@@ -616,6 +735,9 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 rooms.add(device.area_id)
         for room in rooms:
             self._commanded[room] = now
+            if domain == "cover":
+                # Blinds moving set off motion sensors, and change the light a camera sees.
+                self._commanded[f"cover:{room}"] = now
         if opened := self._opened_by(domain, service, entities):
             self._let_in(now, f"{self.entity_name(opened)} opened from Home Assistant", from_outside=opened in self.house_list(c.CONF_LOCKS))
 
@@ -641,6 +763,9 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _on_state(self, event: Event[EventStateChangedData]) -> None:
         entity_id, old, new = event.data["entity_id"], event.data["old_state"], event.data["new_state"]
         if new is None:
+            # Removed, or its integration reloading: not an outage either way.
+            if self.offline.back(entity_id):
+                self._save_offline()
             return
         now = self.now()
         meta = self.meta.get(entity_id) or ({"role": ent.ROLE_TRACKER} if entity_id in self.residents.trackers else None)
@@ -659,13 +784,19 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         if new.state == STATE_UNAVAILABLE:
             # Scored from the tick once it has lasted OFFLINE_GRACE_S, so a reload or restart passes quietly.
-            if old is not None and old.state != STATE_UNAVAILABLE and role in ent.SENSING_ROLES:
-                self._offline_since.setdefault(entity_id, now)
+            if entity_id in self.missing:
+                # A restored placeholder replaced by the real entity, unavailable: no longer gone, but offline.
+                self._check_missing(now)
+            elif old is not None and old.state != STATE_UNAVAILABLE and role in ent.SENSING_ROLES:
+                if self.offline.went_offline(entity_id, now):
+                    self._save_offline()
                 _LOGGER.debug("%s unavailable; counts as offline if it lasts %d minutes", entity_id, c.OFFLINE_GRACE_S // 60)
             return
-        self._offline_since.pop(entity_id, None)
-        self._offline_scored.discard(entity_id)
-        self._break_glass_sent.discard(entity_id)
+        if self.offline.back(entity_id):
+            self._save_offline()
+        if entity_id in self.missing:
+            # Back after all: an integration providing it again, or it was enabled.
+            self._check_missing(now)
         if new.state == STATE_UNKNOWN:
             return
         if role == ent.ROLE_PERSON:
@@ -705,6 +836,9 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         self._refresh_mode(now)
         outdoors = room in self.outdoor_rooms
+        if role == ent.ROLE_OCCUPANCY and not outdoors and _turned_on(old, new) and self._commanded_within(f"cover:{room}", now, c.COMMANDED_COVER_S):
+            self._skip(entity_id, "interior_occupied", "Home Assistant moved blinds or shades in the room moments ago")
+            return
         if not outdoors and role in (ent.ROLE_INTERIOR_DOOR, ent.ROLE_LIGHT, ent.ROLE_OCCUPANCY) and _turned_on(old, new):
             # Someone up and about inside, for the night. A weak source may be the dog; a light may be a slow report
             # of something Home Assistant switched.
@@ -746,6 +880,10 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if outdoors or self._commanded_within(room, now, c.COMMANDED_POWER_S):
                 self._skip(entity_id, "appliance_on", "outdoor power isn't used" if outdoors else "Home Assistant switched something in the room moments ago")
                 return
+            # A fridge's compressor or a water heater keeping its tank hot: not a person, and not activity either.
+            if ent.runs_on_its_own(*self._names(entity_id, new)):
+                self._skip(entity_id, "appliance_on", "its name reads as something that switches itself on, like a fridge or a water heater")
+                return
             self.modes.note_activity(now)
             self._note_inside(now)
             self._score_once("appliance_on", entity_id, now, entity_id, room, f"{new.state} W")
@@ -770,14 +908,18 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if held := self._night_hold("interior_occupied", now):
             self._skip(entity_id, "interior_occupied", held)
             return
-        result = self.occupancy.observe(room or entity_id, entity_id, ent.effective_strength(meta), now, base)
+        result = self.occupancy.observe(room or entity_id, entity_id, ent.effective_strength(meta), now, base, source=self._device_of(entity_id))
         if result.points <= 0:
             self._skip(entity_id, "interior_occupied", "the room already counted in the last 5 minutes")
             return
-        allow_open = not (result.weak_alone and (self.house_mode == MODE_VACANT or self.asleep))
+        if result.weak_alone and not self.engine.open_with(INSIDE_EVIDENCE, now):
+            # The dog, or the dishwasher a sound sensor hears: it only adds to an incident a door or someone seen began.
+            self.occupancy.withdraw(room or entity_id, result.points)
+            self._skip(entity_id, "interior_occupied", "a weak source only adds to an incident where someone may already be inside")
+            return
         source = "person detected" if meta.get("person_detector") else f"{result.strength} source"
         detail = source + (", corroborated" if result.corroborated else "")
-        if not self._score("interior_occupied", now, entity_id, room, detail, points=result.points, allow_open=allow_open, gated=True):
+        if not self._score("interior_occupied", now, entity_id, room, detail, points=result.points, gated=True):
             # Nothing counted (the dog alone, with no incident to add to): the room's credit is still there to give.
             self.occupancy.withdraw(room or entity_id, result.points)
 
@@ -790,7 +932,7 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if held := self._night_hold("exterior_occupied", now):
             self._skip(entity_id, "exterior_occupied", held)
             return
-        result = self.outside.observe("outside", entity_id, strength, now, base)
+        result = self.outside.observe("outside", entity_id, strength, now, base, source=self._device_of(entity_id))
         if result.points <= 0:
             self._skip(entity_id, "exterior_occupied", f"outside already counted in the last {c.OUTSIDE_WINDOW_S // 60} minutes")
             return
@@ -825,6 +967,8 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._score("load_residual", now, self.house[c.CONF_LOAD], None, f"residual {self.residual.residual:.0f} W")
 
     def _on_arrival(self, old: State | None, new: State, now: float, guest: bool = False) -> None:
+        if old is not None and old.state == STATE_HOME and new.state != STATE_HOME and _known(new):
+            self._left_home[new.entity_id] = now
         self._update_presence(now)
         # A person and its tracker arrive together; the suppressor applies once per arrival. A phone can report home a
         # little after its owner walked in (a guest's Wi-Fi tracker usually does), so the arrival explains whatever was
@@ -845,7 +989,9 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         if new.state != STATE_HOME or not _known(old) or old.state == STATE_HOME:
             return False
-        if now - old.last_changed.timestamp() < c.ARRIVAL_AWAY_S:
+        # Away since it last left home, not since its last zone change: a phone crossing a "Neighborhood" zone on the way
+        # home was still away the whole drive.
+        if now - self._left_home.get(new.entity_id, old.last_changed.timestamp()) < c.ARRIVAL_AWAY_S:
             why = f"back within {c.ARRIVAL_AWAY_S // 60} minutes of leaving, a tracker dropping out"
         elif guest and self.modes.guests_inside:
             why = "someone let in is already inside"
@@ -942,6 +1088,9 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         label = str(label or kind)
         if kind == KIND_MANUAL_UNLOCK:
             self.modes.note_activity(now)
+            if self.asleep:
+                # A hand on the thumb-turn at night is one of them up inside, about to go out: the door after it is theirs.
+                self._last_inside = now
             self._score("manual_unlock", now, lock, None, label)
         elif kind == KIND_KEYPAD_UNLOCK and pin_disabled(slot, self.lcm_slots):
             self._score("pin_not_allowed", now, lock, None, f"{label}, slot {slot} ({self.lcm_slots[slot].name})")
@@ -965,29 +1114,38 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.label(label, incident_id, by=person.name if person else None)
 
     def _check_offline(self, now: float) -> None:
-        """Score sensors that stayed unavailable past the grace period: once per incident, however many and however spread.
+        """Score sensors that stayed unavailable past the grace period, and tell someone about long outages in an empty house.
 
-        A hub or Wi-Fi outage takes sensors down a minute apart, and a flaky one drops out again and again; neither is
-        more of a break-in for it. The same sensor counts at most once an hour.
+        One sensor dropping out is usually a battery or the Wi-Fi, and stays below verify. Several going in the same
+        incident, at once or a minute apart as a hub dies, count two thirds as much again, once: a verify, never more.
+        A flaky sensor counts at most once an hour. An outage that began while the house was empty is a break glass
+        after an hour, once per outage, restarts included; one that began while people were home is in the digest.
         """
-        due = [e for e, since in self._offline_since.items() if e not in self._offline_scored and now - since >= c.OFFLINE_GRACE_S]
-        self._offline_scored.update(due)
-        due = [e for e in due if now - self._offline_last.get(e, -1e12) >= c.OFFLINE_RESCORE_S]
+        due = self.offline.due(now)
         if due:
-            self._offline_last.update(dict.fromkeys(due, now))
+            # One that is due may be gone for good rather than offline: take it out instead.
+            self._check_missing(now)
+            due = [e for e in due if e not in self.missing]
+            self._save_offline()
+        if due:
             names = ", ".join(self.entity_name(e) for e in due)
             current = self.engine.current
-            if current is not None and any(x.rule_id == "sensor_offline" for x in current.contributions):
-                self._skip(due[0] if len(due) == 1 else None, "sensor_offline", f"the open incident already counts a sensor going offline ({names})")
-            elif len(due) == 1:
-                self._score("sensor_offline", now, due[0], self.meta.get(due[0], {}).get("room"), "unavailable")
+            earlier = [x for x in current.contributions if x.rule_id == "sensor_offline" and x.points > 0] if current is not None and self.engine.open_with(("sensor_offline",), now) else []
+            base = self.rules["sensor_offline"].points_for(self.house_mode, self.night)
+            single = len(due) == 1
+            entity_id, room = (due[0], self.meta.get(due[0], {}).get("room")) if single else (None, None)
+            if len(earlier) >= 2:
+                self._skip(entity_id, "sensor_offline", f"the open incident already counts sensors going offline ({names})")
+            elif earlier:
+                self._score("sensor_offline", now, entity_id, room, f"more sensors unavailable: {names}", points=base * OFFLINE_MORE_SHARE)
+            elif single:
+                self._score("sensor_offline", now, entity_id, room, "unavailable")
             else:
-                self._score("sensor_offline", now, None, None, f"{len(due)} sensors unavailable: {names}")
+                self._score("sensor_offline", now, None, None, f"{len(due)} sensors unavailable: {names}", points=base * (1 + OFFLINE_MORE_SHARE))
         if self.house_mode != MODE_VACANT:
             return
-        stale = [e for e, since in self._offline_since.items() if e not in self._break_glass_sent and now - since >= c.OFFLINE_BREAK_GLASS_S]
-        if stale:
-            self._break_glass_sent.update(stale)
+        if stale := self.offline.stale(now, self._empty_since):
+            self._save_offline()
             names = ", ".join(self.entity_name(e) for e in stale)
             self.alerts.break_glass(f"{names} unavailable for over an hour while the house is vacant")
 
@@ -997,6 +1155,8 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._update_presence(now)
             if self.residual is not None:
                 self._on_load(now)
+            if now - self._missing_checked >= c.MISSING_RECHECK_S:
+                self._check_missing(now)
             self._check_offline(now)
             self._process(now)
             if self.digest.due(dt_util.now()):

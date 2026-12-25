@@ -43,8 +43,9 @@ automation:
       # EDIT: your phones' notify actions, from Developer tools > Actions.
       phones:
         - notify.mobile_app_your_phone
-      # EDIT: which alerts to push. Add digest for the daily summary.
-      categories: [verify, deter, alarm, break_glass]
+      # EDIT: which alerts to push. Add digest for the daily summary; house_mode
+      # is who is home changing (family, guest, service or vacant), and why.
+      categories: [verify, deter, alarm, break_glass, house_mode]
       label_names:
         false_alarm: False alarm
         thats_me: That's me

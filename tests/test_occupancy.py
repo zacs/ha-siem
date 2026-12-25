@@ -61,3 +61,14 @@ def test_reset_and_unknown_strength():
     assert rooms.observe("kitchen", "binary_sensor.m", "strong", 1, 50).points == 50
     with pytest.raises(ValueError):
         rooms.observe("kitchen", "binary_sensor.m", "huge", 1, 50)
+
+
+def test_one_devices_sensors_are_one_source():
+    """A presence sensor's still-target and moving-target radars agreeing is one device's opinion, not two."""
+    rooms = RoomOccupancy()
+    rooms.observe("bathroom", "binary_sensor.apollo_presence", "strong", 0, 50, source="apollo")
+    still = rooms.observe("bathroom", "binary_sensor.apollo_still_target", "strong", 1, 50, source="apollo")
+    assert not still.corroborated and still.points == 0
+    other = rooms.observe("bathroom", "binary_sensor.door_motion", "medium", 2, 50, source="motion")
+    assert other.corroborated
+
