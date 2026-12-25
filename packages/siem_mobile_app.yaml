@@ -63,9 +63,12 @@ automation:
                   n: "{{ trigger.event.data }}"
                   incident_id: "{{ n.incident.incident_id if n.incident else '' }}"
                   urgent: "{{ n.category in ['alarm', 'break_glass'] }}"
+                  # Who is home changing: on the phone, but quietly, since a phone dropping off the Wi-Fi at night changes it too.
+                  quiet: "{{ n.category == 'house_mode' }}"
                   push_data: >-
-                    {%- set d = {'tag': 'siem-' ~ (incident_id or n.category), 'group': 'siem', 'ttl': 0, 'priority': 'high',
-                                 'push': {'interruption-level': 'time-sensitive' if urgent else 'active'}} %}
+                    {%- set d = {'tag': 'siem-' ~ (incident_id or n.category), 'group': 'siem', 'ttl': 0, 'priority': 'normal' if quiet else 'high',
+                                 'push': {'interruption-level': 'time-sensitive' if urgent else ('passive' if quiet else 'active')}} %}
+                    {%- if quiet %}{%- set d = dict(d, channel='SIEM house mode', importance='low') %}{%- endif %}
                     {%- if incident_id %}
                     {%- set d = dict(d, actions=[
                           {'action': 'SIEM_LABEL_FALSE_ALARM|' ~ incident_id, 'title': 'False alarm'},

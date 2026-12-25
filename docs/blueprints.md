@@ -80,7 +80,9 @@ Pushes SIEM's alerts to phones running the Home Assistant companion app.
   before it, so the latest is what you see. The notification's tag is
   `siem-<incident id>`.
 - Alarm and break-glass alerts are *time-sensitive* on iOS and break through
-  Focus. The rest arrive normally.
+  Focus. House mode changes arrive quietly: *passive* on iOS, and on Android in
+  a low-importance *SIEM house mode* channel, so a phone dropping off the
+  Wi-Fi at night doesn't wake anyone. The rest arrive normally.
 - When the room has a camera and a snapshot was saved, it is attached.
 - When the incident is labelled, from any phone, a chat button or the device
   page, the notification is replaced by one without buttons that says so.

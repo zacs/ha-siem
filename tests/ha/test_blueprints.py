@@ -71,6 +71,15 @@ async def test_phones_get_buttons_that_label_their_own_incident(hass, freezer):
     await hass.services.async_call("siem", "run_digest", {}, blocking=True)
     await settle(hass)
     assert len(pushes) == 2
+    # Who is home changing is pushed, quietly: a phone dropping off the Wi-Fi at night changes it too.
+    flip(hass, "device_tracker.alice_phone", "home")
+    await settle(hass)
+    push = pushes[-1].data
+    assert push["title"] == "SIEM: house now family" and push["message"] == "Vacant to family: a resident is home."
+    assert push["data"]["tag"] == "siem-house_mode" and push["data"]["priority"] == "normal"
+    assert push["data"]["push"] == {"interruption-level": "passive"}
+    assert (push["data"]["channel"], push["data"]["importance"]) == ("SIEM house mode", "low")
+    assert "actions" not in push["data"]
 
 
 async def test_mattermost_buttons_label_through_siems_webhook(hass, freezer, hass_client):

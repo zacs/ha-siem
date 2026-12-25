@@ -11,8 +11,9 @@ the [releases page](https://github.com/zacs/ha-siem/releases).
   category `house_mode` fires each time the house mode changes (family,
   guest, service or vacant), saying from what to what and why: *Guest to
   vacant: nobody is home*, *Vacant to guest: someone let in with a code is
-  inside*. The phone blueprint and package push it by default; Mattermost
-  posts it.
+  inside*. The phone blueprint and package push it by default, quietly
+  (passive on iOS, a low-importance channel on Android), since a phone
+  dropping off the Wi-Fi at night changes it too; Mattermost posts it.
 - **The logbook says what made SIEM change.** *What happened* on a change of
   the incident, the tier, the alarm trigger, the house mode or night names the
   sensor, person or action behind it, instead of "No cause was recorded". The
