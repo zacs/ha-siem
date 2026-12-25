@@ -1623,3 +1623,39 @@ async def test_the_thumb_turn_keeps_someone_up_on_their_way_out(house, freezer):
     await home.wait(100)
     await home.physical("binary_sensor.front_door")
     assert home.alerts == [] and home.rules() == []
+
+
+async def test_a_dead_sensor_stays_offline_through_its_integration_reloading(house, freezer):
+    """On vacation the back door's sensor dies, and then its integration reloads: the entity goes away for a moment
+    and comes back, still unavailable. It is the same outage, and an hour on it's a break glass."""
+    home = await house()
+    await home.vacation()
+    hass = home.hass
+    attrs = dict(hass.states.get("binary_sensor.back_door").attributes)
+    await home.physical("binary_sensor.back_door", "unavailable")
+    await home.wait(180)
+    since = home.coordinator.offline.since["binary_sensor.back_door"]
+    hass.states.async_remove("binary_sensor.back_door")
+    await hass.async_block_till_done()
+    hass.states.async_set("binary_sensor.back_door", "unavailable", attrs)
+    await hass.async_block_till_done()
+    assert home.coordinator.offline.since["binary_sensor.back_door"] == since
+    assert "binary_sensor.back_door" not in home.coordinator.missing
+    await home.wait(3600)
+    assert home.alerts == ["break_glass"]
+
+
+async def test_a_sensor_removed_for_good_is_left_out_at_once(house, freezer):
+    """The back door's sensor is dead, then you delete it from Home Assistant: no break glass for it an hour on."""
+    home = await house()
+    await home.vacation()
+    hass = home.hass
+    await home.physical("binary_sensor.back_door", "unavailable")
+    await home.wait(180)
+    er.async_get(hass).async_remove("binary_sensor.back_door")
+    hass.states.async_remove("binary_sensor.back_door")
+    await hass.async_block_till_done()
+    assert "binary_sensor.back_door" in home.coordinator.missing
+    assert "binary_sensor.back_door" not in home.coordinator.offline.since
+    await home.wait(3600)
+    assert "break_glass" not in home.alerts

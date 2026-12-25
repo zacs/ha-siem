@@ -48,7 +48,9 @@ the [releases page](https://github.com/zacs/ha-siem/releases).
   The digest lists every unavailable sensor and since when instead.
 - **Restarts made old outages news again.** Outages are remembered across
   restarts and reloads, so a sensor that was already dead (and already told
-  about) isn't counted or told about again.
+  about) isn't counted or told about again. That includes its integration
+  reloading: the entity going away for a moment and coming back unavailable
+  is the same outage.
 - **Entities removed from Home Assistant counted as offline.** An entity
   that's gone, disabled, or no longer provided by its integration is left
   out, and a repair lists it so you can take it out of SIEM's settings.

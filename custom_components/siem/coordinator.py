@@ -316,7 +316,10 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.offline.keep_only(sensing)
         for entity_id in sensing:
             state = self.hass.states.get(entity_id)
-            if state is None or state.state != STATE_UNAVAILABLE:
+            if state is None:
+                # Not there yet (its integration still starting, or reloading): an outage it had stays until it reports.
+                continue
+            if state.state != STATE_UNAVAILABLE:
                 self.offline.back(entity_id)
             elif self.offline.went_offline(entity_id, min(now, state.last_changed.timestamp())):
                 _LOGGER.debug("%s unavailable at start; counts as offline if it lasts %d minutes", entity_id, c.OFFLINE_GRACE_S // 60)
@@ -762,12 +765,13 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @_safe
     def _on_state(self, event: Event[EventStateChangedData]) -> None:
         entity_id, old, new = event.data["entity_id"], event.data["old_state"], event.data["new_state"]
-        if new is None:
-            # Removed, or its integration reloading: not an outage either way.
-            if self.offline.back(entity_id):
-                self._save_offline()
-            return
         now = self.now()
+        if new is None:
+            # Removed for good, or its integration reloading: the missing check tells which. A removed entity is left
+            # out at once; a sensor that was down through a reload is still down, and keeps its outage.
+            if entity_id in self.meta:
+                self._check_missing(now)
+            return
         meta = self.meta.get(entity_id) or ({"role": ent.ROLE_TRACKER} if entity_id in self.residents.trackers else None)
         if meta is None:
             return
@@ -787,7 +791,8 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if entity_id in self.missing:
                 # A restored placeholder replaced by the real entity, unavailable: no longer gone, but offline.
                 self._check_missing(now)
-            elif old is not None and old.state != STATE_UNAVAILABLE and role in ent.SENSING_ROLES:
+            elif (old is None or old.state != STATE_UNAVAILABLE) and role in ent.SENSING_ROLES:
+                # Going unavailable, or coming back unavailable after its integration reloaded.
                 if self.offline.went_offline(entity_id, now):
                     self._save_offline()
                 _LOGGER.debug("%s unavailable; counts as offline if it lasts %d minutes", entity_id, c.OFFLINE_GRACE_S // 60)
