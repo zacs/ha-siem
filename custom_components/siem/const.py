@@ -128,6 +128,9 @@ OFFLINE_BREAK_GLASS_S = 3600
 OFFLINE_RESCORE_S = 3600
 # How often SIEM looks again for configured entities Home Assistant no longer has.
 MISSING_RECHECK_S = 3600
+# How long an entity Home Assistant restored for an integration that loaded stays an outage before it counts as no
+# longer provided: past the break glass, so a device that was unreachable at start in an empty house is still told.
+MISSING_GRACE_S = OFFLINE_BREAK_GLASS_S + MISSING_RECHECK_S
 # The same entity (a light: the same room) scores the same rule at most once per cooldown: a door used to come in
 # and to go out is one visit, a contact bouncing is one opening, a group of bulbs is one switch.
 COOLDOWN_S = 300

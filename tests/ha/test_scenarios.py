@@ -13,6 +13,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import Context, ServiceCall, callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
@@ -1659,3 +1660,42 @@ async def test_a_sensor_removed_for_good_is_left_out_at_once(house, freezer):
     assert "binary_sensor.back_door" not in home.coordinator.offline.since
     await home.wait(3600)
     assert "break_glass" not in home.alerts
+
+
+async def _restart_with_back_door_restored(home, entry_state: ConfigEntryState) -> None:
+    """Restart SIEM with the back door left as Home Assistant's restored placeholder, its integration in ``entry_state``."""
+    hass = home.hass
+    owner = hass.config_entries.async_entries("scenario")[0]
+    owner.mock_state(hass, entry_state)
+    assert await hass.config_entries.async_unload(home.entry.entry_id)
+    attrs = {**hass.states.get("binary_sensor.back_door").attributes, "restored": True}
+    hass.states.async_set("binary_sensor.back_door", "unavailable", attrs)
+    assert await hass.config_entries.async_setup(home.entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_an_unreachable_device_of_a_running_integration_is_offline_first(house, freezer):
+    """Home Assistant restarts while you're away, and the back door's sensor can't be reached: its integration is
+    running, but it has only Home Assistant's placeholder. That may be a dead device rather than one taken out, so it's
+    an outage with its break glass first; only two hours on does it count as no longer provided."""
+    home = await house()
+    await home.vacation()
+    await _restart_with_back_door_restored(home, ConfigEntryState.LOADED)
+    await home.wait(3 * 60)
+    assert home.rules() == ["sensor_offline"] and not home.coordinator.missing
+    await home.wait(3600)
+    assert home.alerts == ["break_glass"]
+    await home.wait(3600)
+    assert home.coordinator.missing == {"binary_sensor.back_door": "no longer provided by its integration"}
+    assert "binary_sensor.back_door" not in home.coordinator.offline.since
+    assert ir.async_get(home.hass).async_get_issue(DOMAIN, f"missing_entities_{home.entry.entry_id}") is not None
+
+
+async def test_an_integration_that_failed_to_start_leaves_an_outage(house, freezer):
+    """The back door's integration is retrying its setup: its sensor is offline, however long it takes."""
+    home = await house()
+    await home.vacation()
+    await _restart_with_back_door_restored(home, ConfigEntryState.SETUP_RETRY)
+    await home.wait(3 * 3600)
+    assert not home.coordinator.missing
+    assert "binary_sensor.back_door" in home.coordinator.offline.since and home.alerts == ["break_glass"]

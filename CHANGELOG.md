@@ -53,7 +53,10 @@ the [releases page](https://github.com/zacs/ha-siem/releases).
   is the same outage.
 - **Entities removed from Home Assistant counted as offline.** An entity
   that's gone, disabled, or no longer provided by its integration is left
-  out, and a repair lists it so you can take it out of SIEM's settings.
+  out, and a repair lists it so you can take it out of SIEM's settings. One
+  that is only Home Assistant's placeholder after a restart, though its
+  integration is running, counts as offline for two hours first: it may be
+  a device that couldn't be reached.
 - **One presence sensor's radars corroborated each other.** The sensors of
   one device count as one source, so an mmWave sensor's still-target and
   moving-target entities no longer multiply its own points by 1.3.

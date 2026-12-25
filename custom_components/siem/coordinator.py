@@ -327,7 +327,7 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.debug("%s still unavailable, as it was before the restart; not news again", entity_id)
         self._save_offline()
 
-    def _gone(self, entity_id: str) -> str | None:
+    def _gone(self, entity_id: str, now: float) -> str | None:
         """Return why a configured entity is no longer there to watch, or None while it is.
 
         Removed from Home Assistant, disabled, or left behind by an integration that is running but no longer provides
@@ -340,7 +340,9 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return "disabled"
         if state is None:
             return "removed from Home Assistant" if registry is None else None
-        if state.attributes.get("restored") and registry is not None:
+        if state.attributes.get("restored") and registry is not None and now - state.last_changed.timestamp() >= c.MISSING_GRACE_S:
+            # A device that was unreachable when Home Assistant started looks the same at first: until it has had time
+            # to come back, it is an outage, with its break glass in an empty house.
             config_entry = self.hass.config_entries.async_get_entry(registry.config_entry_id) if registry.config_entry_id else None
             if config_entry is None or config_entry.state == ConfigEntryState.LOADED:
                 return "no longer provided by its integration"
@@ -349,7 +351,7 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _check_missing(self, now: float) -> None:
         """Find configured entities Home Assistant no longer has, forget their outages, and keep the repair up to date."""
         self._missing_checked = now
-        missing = {e: why for e in self.meta if (why := self._gone(e))}
+        missing = {e: why for e in self.meta if (why := self._gone(e, now))}
         for entity_id in missing:
             if self.offline.back(entity_id):
                 self._save_offline()

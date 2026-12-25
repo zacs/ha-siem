@@ -511,8 +511,10 @@ save its room again in **Configure**. The rest are read as things happen.
   outages across restarts, so a sensor that was already dead isn't news
   again after one.
 - **Entities Home Assistant no longer has.** Removed, disabled, or left
-  behind by an integration that no longer provides them. They aren't
-  offline, they're gone: SIEM leaves them out, and a repair in **Settings >
+  behind by an integration that no longer provides them (still only Home
+  Assistant's placeholder two hours after it started, though the integration
+  is running: until then it may be a device that was unreachable, and counts
+  as offline). They aren't offline, they're gone: SIEM leaves them out, and a repair in **Settings >
   System > Repairs** lists them so you can take them out of SIEM's
   settings.
 - **Lock state changes, cameras, and power sensors in outdoor rooms,** for
