@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from homeassistant.core import Context
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import issue_registry as ir
 import pytest
+
+from custom_components.siem.const import DOMAIN
 
 from .conftest import GUEST_USER, RESIDENT, flip, notifications, scored, setup_siem, tick
 
@@ -343,3 +346,20 @@ async def test_a_forced_night_from_before_bedtime_became_an_adjustment_is_the_fa
     assert hass.states.get("sensor.siem_house_mode").state == "family"
     assert hass.states.get("select.siem_house_mode_override").state == "family"
     assert "night" not in hass.states.get("select.siem_house_mode_override").attributes["options"]
+
+
+async def test_a_garbled_store_doesnt_stop_siem_loading(hass, hass_storage, freezer):
+    """SIEM wrote its own storage file, but if it is ever garbled, the outages and the house mode start afresh."""
+    hass_storage["siem.storage"] = {"version": 1, "minor_version": 1, "key": "siem.storage", "data": {"offline": "garbled", "house_mode": [1, 2]}}
+    entry = await setup_siem(hass)
+    assert entry.runtime_data.offline.since == {} and hass.states.get("sensor.siem_house_mode").state == "vacant"
+
+
+async def test_removing_siem_removes_its_repair(hass, freezer):
+    entry = await setup_siem(hass, house={"lcm_events": ["event.lcm_pat", "event.gone"]})
+    await tick(hass, freezer, 3601)
+    issue_id = f"missing_entities_{entry.entry_id}"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None

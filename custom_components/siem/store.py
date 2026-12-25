@@ -18,6 +18,10 @@ MAX_WEIGHT_CHANGES = 200
 KEYS = ("weights", "incidents", "weight_changes", "last_digest", "override", "override_since", "label_webhook", "house_mode", "offline", "empty_since")
 
 
+def _record(value: Any) -> dict[str, Any]:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
 class SiemStore:
     """Everything SIEM remembers across restarts, in one storage file."""
 
@@ -50,8 +54,9 @@ class SiemStore:
         self.override = RETIRED_OVERRIDES.get(override, override)
         self.override_since = data.get("override_since") if self.override else None
         self.label_webhook = data.get("label_webhook")
-        self.house_mode = dict(data.get("house_mode") or {})
-        self.offline = dict(data.get("offline") or {})
+        # Records SIEM wrote itself, but a garbled file must not stop SIEM loading: anything that isn't one starts empty.
+        self.house_mode = _record(data.get("house_mode"))
+        self.offline = _record(data.get("offline"))
         empty_since = data.get("empty_since")
         self.empty_since = float(empty_since) if isinstance(empty_since, (int, float)) and not isinstance(empty_since, bool) else None
 
