@@ -1595,3 +1595,31 @@ async def test_a_long_outage_on_vacation(house, freezer):
     assert home.alerts == ["verify"]
     await home.wait(3 * 3600)
     assert home.alerts == ["verify", "break_glass"]
+
+
+# --- The review of the house mode and outage work ---------------------------------------------------------------------
+
+
+async def test_a_picked_lock_at_night_is_still_a_break_in(house, freezer):
+    """3 a.m., everyone asleep, nobody up. Most locks report a key or a picked lock from outside the same way as the
+    thumb-turn inside: a hand unlock. With nobody up first, the door after it is someone coming in."""
+    freezer.move_to("2026-10-21 03:00:00-07:00")
+    home = await house()
+    assert home.mode == "family" and home.night
+    await home.lock_event("Manual unlock operation")
+    await home.physical("binary_sensor.front_door")
+    await home.pulse("binary_sensor.hall_motion")
+    assert home.alerts == ["deter", "alarm"]
+
+
+async def test_the_thumb_turn_keeps_someone_up_on_their_way_out(house, freezer):
+    """3 a.m.: someone walks down the hall, takes a minute and a half at the door, turns the thumb-turn and goes out.
+    The hall motion alone was too long ago to say someone was up; the thumb-turn just after it keeps them up."""
+    freezer.move_to("2026-10-21 03:00:00-07:00")
+    home = await house()
+    await home.pulse("binary_sensor.hall_motion")
+    await home.wait(90)
+    await home.lock_event("Manual unlock operation")
+    await home.wait(100)
+    await home.physical("binary_sensor.front_door")
+    assert home.alerts == [] and home.rules() == []

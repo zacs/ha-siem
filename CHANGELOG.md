@@ -60,9 +60,10 @@ the [releases page](https://github.com/zacs/ha-siem/releases).
   inside no longer multiplies their next minutes by 1.5.
 - **Blinds set off motion sensors.** Motion in a room where Home Assistant
   moved the blinds or shades in the last two minutes doesn't count.
-- **A thumb-turn at night, then the door.** A lock unlocked by hand at night
-  with someone home is someone up inside, so the door opening after it is
-  them going out, not a deter.
+- **A thumb-turn at night, then the door.** A lock unlocked by hand at night,
+  just after someone was up inside, keeps them up, so the door opening after
+  it is them going out, not a deter. In a quiet house it counts for nothing:
+  most locks report a key or a picked lock from outside the same way.
 - **Arrivals through another zone.** A phone that passed through a nearby
   zone on the way home is counted as away since it left home, so its arrival
   takes the points off again.

@@ -1088,8 +1088,10 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         label = str(label or kind)
         if kind == KIND_MANUAL_UNLOCK:
             self.modes.note_activity(now)
-            if self.asleep:
-                # A hand on the thumb-turn at night is one of them up inside, about to go out: the door after it is theirs.
+            if self.asleep and self._someone_up(now):
+                # One of them, up inside, turning the thumb-turn on the way out: they are still up, and the door after it
+                # is theirs. In a quiet house it may as well be a key or a picked lock from outside, which most locks
+                # report the same way, so on its own it says nobody is up.
                 self._last_inside = now
             self._score("manual_unlock", now, lock, None, label)
         elif kind == KIND_KEYPAD_UNLOCK and pin_disabled(slot, self.lcm_slots):

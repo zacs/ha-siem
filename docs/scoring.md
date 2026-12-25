@@ -103,8 +103,10 @@ yard, the doors and the windows the way it watches an empty house. It tells
 one of you from an intruder by the order of events. Someone moving inside first and then a
 door or gate is one of you going out: inside means a sensor that came on in
 the last two minutes, or one that came on in the last fifteen and is still on,
-but not a weak one, which may be the dog; or a lock unlocked by hand, the
-thumb-turn on the way out. The doors and the yard are then
+but not a weak one, which may be the dog. A lock unlocked by hand just after
+that keeps them up, the thumb-turn on the way out; in a quiet house it says
+nothing, since a key or a picked lock from outside is reported the same way.
+The doors and the yard are then
 yours until fifteen minutes after your last sign out there. The same goes for
 ten minutes after a resident or guest arrives home or someone is let in.
 Anything else that opens a door, window or gate counts in full. Inside
