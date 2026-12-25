@@ -38,6 +38,8 @@ ENTITIES: dict[str, tuple[str | None, str | None, str, str, str | None]] = {
     "media_player.tv": ("living_room", None, "TV", "off", None),
     "sensor.tv_power": ("living_room", "power", "TV Power", "2", "power"),
     "binary_sensor.kitchen_presence": ("kitchen", "presence", "Kitchen Presence", "off", "occupancy"),
+    # The same mmWave sensor's other radar: still targets, where the one above sees moving ones.
+    "binary_sensor.kitchen_presence_still": ("kitchen", "presence", "Kitchen Presence Still", "off", "occupancy"),
     "binary_sensor.back_door": ("kitchen", "door", "Back Door", "off", "perimeter"),
     "binary_sensor.fridge_door": ("kitchen", "door", "Fridge Door", "off", "interior_doors"),
     "cover.kitchen_blinds": ("kitchen", "blind", "Kitchen Blinds", "open", None),
@@ -1699,3 +1701,121 @@ async def test_an_integration_that_failed_to_start_leaves_an_outage(house, freez
     await home.wait(3 * 3600)
     assert not home.coordinator.missing
     assert "binary_sensor.back_door" in home.coordinator.offline.since and home.alerts == ["break_glass"]
+
+
+async def test_a_disabled_entity_is_left_out_until_it_is_enabled_again(house, freezer):
+    """You disable the hall motion sensor: SIEM leaves it out and a repair lists it. Enabled again and reporting, it's
+    watched again and the repair goes."""
+    home = await house()
+    hass = home.hass
+    issue_id = f"missing_entities_{home.entry.entry_id}"
+    er.async_get(hass).async_update_entity("binary_sensor.hall_motion", disabled_by=er.RegistryEntryDisabler.USER)
+    await home.wait(3600)
+    assert home.coordinator.missing == {"binary_sensor.hall_motion": "disabled"}
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
+    er.async_get(hass).async_update_entity("binary_sensor.hall_motion", disabled_by=None)
+    await home.physical("binary_sensor.hall_motion", "on")
+    assert not home.coordinator.missing
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_coming_home_through_a_nearby_zone(house, freezer):
+    """You're out all afternoon; on the way home your phone passes the Neighborhood zone. You come in the back door
+    and your phone reports home a moment later: away since it left home, so it's an arrival and takes the points off."""
+    home = await house()
+    await home.vacation()
+    freezer.move_to("2026-10-21 17:55:00-07:00")
+    await home.physical("device_tracker.resident_phone", "Neighborhood")
+    await home.physical("person.resident", "Neighborhood")
+    await home.wait(5 * 60)
+    await home.physical("binary_sensor.back_door")
+    assert home.score > 0
+    await home.wait(30)
+    await home.arrive("resident")
+    assert "family_arrival" in home.rules() and home.score == 0
+
+
+async def test_member_lights_of_a_group_or_scene_home_assistant_switched(house, freezer):
+    """An automation turns on a light group and a scene, and their member bulbs report twenty seconds later with
+    contexts of their own: Home Assistant switched them, so nobody is at a switch."""
+    home = await house()
+    await home.vacation()
+    hass = home.hass
+    hass.states.async_set("light.downstairs", "off", {"entity_id": ["light.kitchen", "light.hallway"], "friendly_name": "Downstairs"})
+    hass.states.async_set("scene.bedtime", "unknown", {"entity_id": ["light.bedroom"], "friendly_name": "Bedtime"})
+
+    @callback
+    def nothing(call: ServiceCall) -> None:
+        """A group or scene that takes the command; its members report later, on their own."""
+
+    hass.services.async_register("scenario", "turn_on", nothing)
+    for target in ("light.downstairs", "scene.bedtime"):
+        await hass.services.async_call("scenario", "turn_on", {"entity_id": target}, blocking=True)
+    await home.wait(20)
+    for light in ("light.kitchen", "light.hallway", "light.bedroom"):
+        await home.physical(light)
+    assert home.rules() == [] and home.alerts == []
+
+
+async def test_one_presence_sensors_two_radars_are_one_source(house, freezer):
+    """A kitchen mmWave sensor has a radar for moving targets and one for still ones, as two entities of one device.
+    Both firing is one sensor's opinion: no corroboration, the room scores 50."""
+    home = await house()
+    hass = home.hass
+    owner = hass.config_entries.async_entries("scenario")[0]
+    sensor = dr.async_get(hass).async_get_or_create(config_entry_id=owner.entry_id, identifiers={("scenario", "kitchen_mmwave")}, name="Kitchen mmWave")
+    for entity_id in ("binary_sensor.kitchen_presence", "binary_sensor.kitchen_presence_still"):
+        er.async_get(hass).async_update_entity(entity_id, device_id=sensor.id)
+    await home.vacation()
+    await home.physical("binary_sensor.kitchen_presence")
+    await home.wait(10)
+    await home.physical("binary_sensor.back_door")
+    await home.wait(310)
+    await home.physical("binary_sensor.kitchen_presence", "off")
+    await home.physical("binary_sensor.kitchen_presence_still")
+    await home.physical("binary_sensor.kitchen_presence")
+    occupied = [c for c in home.coordinator.engine.current.contributions if c.rule_id == "interior_occupied"]
+    assert [round(c.points / c.multiplier) for c in occupied] == [50, 50], "never 65: one device doesn't corroborate itself"
+    assert not any("corroborated" in c.detail for c in occupied)
+
+
+async def test_who_is_home_is_announced_once_per_change(house, freezer):
+    """Each change of who is home is one notification: none at setup or a reload, one when a sensor report is the
+    first to see it, one when you force a mode."""
+    home = await house()
+    assert notifications(home.events, "house_mode") == []
+    await home.leave("resident", "partner")
+    await home.wait(29 * 60)
+    freezer.tick(timedelta(minutes=2))
+    await home.physical("sensor.tv_power", "3")
+    await home.wait(10 * 60)
+    assert await home.hass.config_entries.async_reload(home.entry.entry_id)
+    await home.hass.async_block_till_done()
+    await home.wait(60)
+    await home.hass.services.async_call("siem", "set_house_mode", {"mode": "guest"}, blocking=True)
+    await home.wait(60)
+    changes = notifications(home.events, "house_mode")
+    assert [(n["previous_house_mode"], n["house_mode"]) for n in changes] == [("family", "vacant"), ("vacant", "guest")]
+    assert [n["message"] for n in changes] == ["Family to vacant: nobody is home.", "Vacant to guest: guest was set by hand."]
+    assert all(n["incident"] is None for n in changes)
+
+
+async def test_why_someone_let_in_stopped_counting_goes_with_its_own_change(house, freezer):
+    """The house-sitter, let in with their code, goes out; their phone is still on the Wi-Fi, so guest mode holds and
+    nothing is announced. When the phone leaves too, the change says nothing about the code."""
+    home = await house()
+    await home.vacation()
+    freezer.move_to("2026-10-21 12:00:00-07:00")
+    before = len(notifications(home.events, "house_mode"))
+    await home.code(slot=4)
+    await home.pulse("binary_sensor.front_door")
+    await home.physical("device_tracker.friend_phone", "home")
+    await home.wait(3600)
+    await home.pulse("binary_sensor.front_door")
+    await home.wait(31 * 60)
+    assert home.mode == "guest" and not home.coordinator.modes.guests_inside
+    await home.physical("device_tracker.friend_phone", "not_home")
+    await home.wait(31 * 60)
+    changes = notifications(home.events, "house_mode")[before:]
+    assert [(n["previous_house_mode"], n["house_mode"]) for n in changes] == [("vacant", "guest"), ("guest", "vacant")]
+    assert "let in" not in changes[-1]["message"]
