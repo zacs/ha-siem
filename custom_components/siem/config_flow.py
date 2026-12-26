@@ -75,7 +75,8 @@ def prefill_room(hass: HomeAssistant, area_id: str) -> dict[str, Any]:
         c.CONF_PERIMETER: perimeter,
         c.CONF_INTERIOR_DOORS: interior,
         c.CONF_LIGHTS: [i.entity_id for i in infos if i.domain == "light"],
-        c.CONF_POWER: [i.entity_id for i in infos if i.domain == "sensor" and i.device_class == "power"],
+        # No power sensors: most in a room run on their own (a fridge, a water heater, a whole circuit), and the few
+        # worth having (a TV, a kettle) are for you to pick.
         c.CONF_POWER_THRESHOLD: c.DEFAULT_POWER_THRESHOLD,
         **({c.CONF_CAMERA: cameras} if cameras else {}),
     }

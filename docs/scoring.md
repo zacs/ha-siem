@@ -22,9 +22,12 @@ Simulation](https://github.com/slashback100/presence_simulation). Every one of
 those reaches the house through a service call, and every state change it
 causes carries the call's context. Two kinds of change carry no context of
 their own, so SIEM links them back: a light that reports back slowly after
-Home Assistant switched it (within 30 seconds), and an appliance whose power
-climbs after Home Assistant switched something in the same room (within two
-minutes), like a lamp's smart plug or a TV through its integration.
+Home Assistant switched it (within 30 seconds), including a member of a light
+group or a scene it switched, and an appliance whose power climbs after Home
+Assistant switched something in the same room (within two minutes), like a
+lamp's smart plug or a TV through its integration. Motion in a room where Home
+Assistant moved the blinds or shades in the last two minutes doesn't count
+either.
 
 ## What never counts
 
@@ -56,18 +59,18 @@ trouble scores. At night it watches the house again; see below. Rules marked
 | `exterior_door_opened` | 40, 0, 0, 0, 40 | An exterior door or window opens (exterior) |
 | `gate_opened` | 30, 0, 0, 0, 30 | A perimeter contact with the word *gate* in its name opens (exterior) |
 | `outbuilding_opened` | 30, 0, 0, 0, 30 | A contact on a shed, storage box or the like, in an outdoor room, opens (exterior) |
-| `door_csi_motion` | 5, 0, 0, 0, 5 | A Wi-Fi motion sensor sees someone at a door that is closed and hasn't opened in the last 60 seconds (exterior) |
+| `door_csi_motion` | 5, 0, 0, 0, 5 | A Wi-Fi motion sensor sees someone at a door that is closed and hasn't opened in the last 60 seconds (exterior). Only adds to an incident something else began; see [Backing up](#backing-up) |
 | `exterior_occupied` | 10, 0, 0, 0, 10 | Someone is outside; see below (exterior) |
 | `interior_occupied` | 50, 0, 0, 0, 50 | Someone is in a room; see below |
 | `interior_door_opened` | 40, 0, 0, 0, 40 | A fridge, freezer, pantry, cabinet, cupboard, drawer or closet contact opens indoors |
 | `light_physical` | 45, 0, 0, 0, 45 | A light is turned on at the switch |
-| `appliance_on` | 35, 0, 0, 0, 35 | A room's power sensor rises above its threshold (default 30 W) |
-| `water_flow` | 30, 0, 0, 0, 30 | Water flow rises above its threshold |
-| `load_residual` | 10, 0, 0, 0, 0 | House power, minus loads that run on their own, steps up and stays up |
+| `appliance_on` | 15, 0, 0, 0, 15 | A room's power sensor rises above its threshold (default 30 W). Never one whose name reads as a fridge, freezer, heater, pump or the like. Only backs up someone inside |
+| `water_flow` | 15, 0, 0, 0, 15 | Water flow rises above its threshold. Only backs up someone inside |
+| `load_residual` | 10, 0, 0, 0, 0 | House power, minus loads that run on their own, steps up and stays up. Only backs up someone inside |
 | `manual_unlock` | 60, 0, 0, 0, 0 | A lock is unlocked by hand |
 | `pin_not_allowed` | 30, 30, 30, 20, 20 | A code Lock Code Manager has switched off still opens a lock |
 | `keypad_lockout` | 40, 40, 40, 30, 30 | A lock reports a keypad lockout after repeated bad codes; one wrong code does not count, and few locks send this |
-| `sensor_offline` | 20, 0, 0, 0, 0 | A door, window, motion or Wi-Fi motion sensor, or a lock, stays unavailable for two minutes, or is unavailable when Home Assistant starts. Once per incident however many go, and the same sensor at most once an hour |
+| `sensor_offline` | 15, 0, 0, 0, 0 | A door, window, motion or Wi-Fi motion sensor, or a lock, stays unavailable for two minutes, or is newly unavailable when Home Assistant starts. One sensor alone stays below verify; more in the same incident add two thirds as much again, once. The same sensor counts at most once an hour, and an outage already known before a restart isn't counted again. An entity removed from Home Assistant isn't offline: it's left out, and a repair lists it |
 
 ## Someone in a room
 
@@ -76,9 +79,12 @@ Camera person detection (an occupancy sensor with the word *person*,
 are strong, motion sensors medium (60% of the points), sound sensors weak
 (30%). You can change an entity's
 strength in **Configure**. A room scores once per five minutes at the level of
-its strongest sensor, times 1.3 when two sensors agree within a minute. A weak
-sensor alone never opens an incident while the house is vacant, which is what
-to do with motion sensors a pet sets off.
+its strongest sensor, times 1.3 when two sensors on different devices agree
+within a minute (a presence sensor's several radars are one device). A weak
+sensor alone never opens an incident, and adds to one only once a door, a
+light or someone seen says a person may be inside, which is what to do with
+motion sensors a pet sets off. Motion in a room where Home Assistant moved the
+blinds or shades in the last two minutes doesn't count: it's the blinds.
 
 ## Someone outside
 
@@ -97,7 +103,10 @@ yard, the doors and the windows the way it watches an empty house. It tells
 one of you from an intruder by the order of events. Someone moving inside first and then a
 door or gate is one of you going out: inside means a sensor that came on in
 the last two minutes, or one that came on in the last fifteen and is still on,
-but not a weak one, which may be the dog. The doors and the yard are then
+but not a weak one, which may be the dog. A lock unlocked by hand just after
+that keeps them up, the thumb-turn on the way out; in a quiet house it says
+nothing, since a key or a picked lock from outside is reported the same way.
+The doors and the yard are then
 yours until fifteen minutes after your last sign out there. The same goes for
 ten minutes after a resident or guest arrives home or someone is let in.
 Anything else that opens a door, window or gate counts in full. Inside
@@ -125,6 +134,20 @@ an entry (`exterior_door_opened` or `door_csi_motion`) then
 `interior_occupied` scores 1.5 times; `gate_opened` then an entry 1.5 times;
 `interior_occupied` then `light_physical`, `appliance_on` or
 `interior_door_opened` 1.5 times; and anything after `manual_unlock` twice.
+The first rule has to come before the second first scored in the incident:
+someone already in a room when the door's Wi-Fi motion fires did not come in
+through that door.
+
+## Backing up
+
+Some signs say nothing on their own, because things do them by themselves: a
+fridge's compressor, a water heater keeping its tank hot, an ice maker
+filling, a Wi-Fi motion sensor fooled by the signal. `appliance_on`,
+`water_flow` and `load_residual` never open an incident, and add to one only
+once it holds something that says a person may be inside: an exterior door,
+someone in a room, a contact on something you open, a light at the switch, a
+hand unlock or a disabled code. `door_csi_motion` likewise needs one of those,
+or a gate, a shed, someone seen outside or a keypad lockout.
 
 ## Suppressors
 
@@ -140,7 +163,8 @@ the cancelling waits for a real arrival: someone who was away and walked
 in. A phone that drops off the Wi-Fi and rejoins while its owner was inside
 all along didn't set anything off, and at 3 a.m. it must not cancel what an
 intruder did. So the points come off only when the tracker had been away for
-ten minutes or more and isn't just back from unavailable (a router
+ten minutes or more since it last left home (passing through another zone on
+the way back doesn't restart the count) and isn't just back from unavailable (a router
 restarting); not for a resident's phone while their person entity stayed
 home (their watch kept them home); and not for a guest's phone while someone
 let in with a code is inside.
@@ -155,7 +179,9 @@ Label an incident from the buttons on its notifications, from
 `select.siem_label_last_incident`, or with the `siem.label_incident` action
 ([all the ways](events.md#labelling)). *False alarm* lowers the weight of
 every rule in the incident by 10%, to no less than 0.3. *Real* raises them by
-10%, to no more than 1.5. *That's me* and *Guest* are recorded and leave the
+10%, to no more than 1.5, except `sensor_offline`, which stays at 1.0 or
+below: one sensor dropping out never reaches verify, and in a real break-in
+it is a bystander to the signs that made it real. *That's me* and *Guest* are recorded and leave the
 weights alone: the sensors were right and presence detection was late, and
 lowering the weights would only blunt the next real break-in.
 

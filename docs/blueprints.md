@@ -71,7 +71,7 @@ Pushes SIEM's alerts to phones running the Home Assistant companion app.
 | Input | Default | What it does |
 | --- | --- | --- |
 | Phones | | Phones with the companion app. Each gets every alert. |
-| Alerts | Verify, deter, alarm, break glass | Which categories to push. Add *Digest* for the daily summary. |
+| Alerts | Verify, deter, alarm, break glass, house mode changes | Which categories to push. Add *Digest* for the daily summary. |
 
 - Alerts about an incident carry the four label buttons. iOS shows all four
   when you long-press the notification; Android shows the first three
@@ -80,7 +80,9 @@ Pushes SIEM's alerts to phones running the Home Assistant companion app.
   before it, so the latest is what you see. The notification's tag is
   `siem-<incident id>`.
 - Alarm and break-glass alerts are *time-sensitive* on iOS and break through
-  Focus. The rest arrive normally.
+  Focus. House mode changes arrive quietly: *passive* on iOS, and on Android in
+  a low-importance *SIEM house mode* channel, so a phone dropping off the
+  Wi-Fi at night doesn't wake anyone. The rest arrive normally.
 - When the room has a camera and a snapshot was saved, it is attached.
 - When the incident is labelled, from any phone, a chat button or the device
   page, the notification is replaced by one without buttons that says so.
@@ -150,7 +152,7 @@ doesn't light up the house at 3 a.m.
 
 ## SIEM alerts to Mattermost
 
-Posts every alert, break glass and digest to a Mattermost channel as one
+Posts every alert, break glass, house mode change and digest to a Mattermost channel as one
 coloured box: the headline, the timeline, the room, the house mode, the score
 and the top contributors, with the camera snapshot when one was saved.
 Needs the [Mattermost component](https://github.com/cerebrate/ha-mattermost).

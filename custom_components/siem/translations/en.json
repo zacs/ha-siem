@@ -11,7 +11,7 @@
       },
       "room": {
         "title": "Room: {room}",
-        "description": "Pre-filled from the areas of your entities and devices; check it. In an outdoor room, motion, person detection and lights only mean someone is outside, and so does the mailbox opening again after the mail came; a shed or storage box opening counts for more. Power sensors are not used there. Occupancy strength comes from the device class (occupancy and presence are strong, motion medium, sound weak, Bayesian sensors strong) and can be changed later in Configure. An occupancy source with the word 'person', 'persons' or 'people' in its name is camera person detection, the strongest source. Setup reads a few names like this; the docs list every one. {remaining} room(s) to go.",
+        "description": "Pre-filled from the areas of your entities and devices; check it. In an outdoor room, motion, person detection and lights only mean someone is outside, and so does the mailbox opening again after the mail came; a shed or storage box opening counts for more. Power sensors are not used there. Pick appliance power sensors yourself, only for things people switch on (a TV, a kettle): setup doesn't suggest any, and one whose name reads like a fridge, freezer, heater or pump is never used. Occupancy strength comes from the device class (occupancy and presence are strong, motion medium, sound weak, Bayesian sensors strong) and can be changed later in Configure. An occupancy source with the word 'person', 'persons' or 'people' in its name is camera person detection, the strongest source. Setup reads a few names like this; the docs list every one. {remaining} room(s) to go.",
         "data": {
           "outdoors": "Outdoors (yard, porch, driveway)",
           "occupancy": "Occupancy sources (occupancy, presence, motion, sound)",
@@ -22,7 +22,7 @@
           "interior_doors_additional": "More contacts on things you open (any entity)",
           "lights": "Lights",
           "lights_additional": "More lights (any entity)",
-          "power": "Appliance power sensors",
+          "power": "Appliance power sensors (things people switch on, not a fridge or water heater)",
           "power_additional": "More power sensors (any entity)",
           "power_threshold": "Appliance on above",
           "camera": "Cameras for snapshots, tried in this order"
@@ -144,7 +144,7 @@
       },
       "room": {
         "title": "Room: {room}",
-        "description": "Pre-filled from the areas of your entities and devices; check it. In an outdoor room, motion, person detection and lights only mean someone is outside, and so does the mailbox opening again after the mail came; a shed or storage box opening counts for more. Power sensors are not used there. Occupancy strength comes from the device class (occupancy and presence are strong, motion medium, sound weak, Bayesian sensors strong) and can be changed later in Configure. An occupancy source with the word 'person', 'persons' or 'people' in its name is camera person detection, the strongest source. Setup reads a few names like this; the docs list every one. {remaining} room(s) to go.",
+        "description": "Pre-filled from the areas of your entities and devices; check it. In an outdoor room, motion, person detection and lights only mean someone is outside, and so does the mailbox opening again after the mail came; a shed or storage box opening counts for more. Power sensors are not used there. Pick appliance power sensors yourself, only for things people switch on (a TV, a kettle): setup doesn't suggest any, and one whose name reads like a fridge, freezer, heater or pump is never used. Occupancy strength comes from the device class (occupancy and presence are strong, motion medium, sound weak, Bayesian sensors strong) and can be changed later in Configure. An occupancy source with the word 'person', 'persons' or 'people' in its name is camera person detection, the strongest source. Setup reads a few names like this; the docs list every one. {remaining} room(s) to go.",
         "data": {
           "outdoors": "Outdoors (yard, porch, driveway)",
           "occupancy": "Occupancy sources (occupancy, presence, motion, sound)",
@@ -155,7 +155,7 @@
           "interior_doors_additional": "More contacts on things you open (any entity)",
           "lights": "Lights",
           "lights_additional": "More lights (any entity)",
-          "power": "Appliance power sensors",
+          "power": "Appliance power sensors (things people switch on, not a fridge or water heater)",
           "power_additional": "More power sensors (any entity)",
           "power_threshold": "Appliance on above",
           "camera": "Cameras for snapshots, tried in this order"
@@ -392,6 +392,12 @@
         "service": "Service",
         "family": "Family"
       }
+    }
+  },
+  "issues": {
+    "missing_entities": {
+      "title": "SIEM watches entities Home Assistant no longer has",
+      "description": "These entities are in SIEM's settings but are gone from Home Assistant, so SIEM ignores them and never counts them as offline:\n\n{entities}\n\nTake them out of SIEM in **Settings > Devices & services > SIEM Security > Configure**. If one comes back, SIEM watches it again and this goes away."
     }
   }
 }

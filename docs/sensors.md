@@ -92,10 +92,14 @@ to certain. A PIR motion sensor sees a cat as readily as a burglar. A sound
 sensor hears the dishwasher.
 
 A room counts once per five minutes, at its strongest source, and times 1.3
-when two sources agree within a minute. A weak source alone never opens an
-incident in an empty house, which is what makes *weak* the right setting for
-any sensor a pet can reach: the dog alone can never start an incident, but
-its sensors still add to one a door has already started. You can change any
+when two sources on different devices agree within a minute: a presence
+sensor with one radar for still targets and one for moving ones is one
+opinion, not two. A weak source alone never opens an incident, which is what
+makes *weak* the right setting for any sensor a pet can reach: the dog alone
+can never start an incident, and its sensors only add to one where a door, a
+light or someone seen already says a person may be inside. Motion in a room
+where Home Assistant moved the blinds or shades in the last two minutes
+doesn't count: the blinds moving, or the light through them, set it off. You can change any
 source's strength in **Configure**.
 
 ### Exterior doors, windows and gates
@@ -176,11 +180,20 @@ someone outside instead).
 
 ### Appliance power sensors
 
-`appliance_on`, 35 points, when a room's power sensor rises above its
+`appliance_on`, 15 points, when a room's power sensor rises above its
 threshold (30 W by default). Pick sensors on things people switch on by hand:
-a TV, a kettle, a coffee maker, a hair dryer. Don't pick a fridge, a freezer,
-a heater or a dehumidifier: they cycle on their own and would look like
-someone using them.
+a TV, a kettle, a coffee maker, a hair dryer. Setup doesn't suggest any,
+because most power sensors in a room are on things that switch themselves on:
+a fridge or freezer's compressor, a water heater keeping its tank hot, a sump
+pump, a whole circuit. A power sensor whose name, or its device's, reads as
+one of those (see [Names SIEM reads](#names-siem-reads)) never counts, even if
+you picked it. A higher threshold doesn't help with them: a water heater
+draws more than a kettle.
+
+Even a kettle only backs up other signs. On its own an appliance never opens
+an incident; it adds to one where something already says a person may be
+inside, such as a door or someone in a room (see
+[Backing up](scoring.md#backing-up)).
 
 A power reading carries no record of what caused it, so SIEM links it back:
 when Home Assistant switched anything in the same room in the two minutes
@@ -254,14 +267,20 @@ in the last minute, and it scores 5 points. That is deliberately small:
 someone at your front door is ordinary (deliveries, neighbours, canvassers).
 It matters in combination. Someone at the door, and then a window round the
 side opening, is an incident; and at night, with nobody up inside, those 5
-points count 1.5 times.
+points count 1.5 times. On its own it never opens an incident: a CSI sensor
+that fires every few minutes with nobody there would otherwise keep one open
+all day, for anything else to add to. It adds to one something else began:
+someone seen, a gate, a door, a lock.
 
 ### Water flow sensor
 
 A flow meter on the main supply (a Flume, a Phyn, a Moen Flo, a pulse meter)
 measures the whole house, so it's a whole-house setting. Water running above
-the threshold scores `water_flow`, 30 points: in an empty house, someone is
-running a tap, a shower or a toilet.
+the threshold scores `water_flow`, 15 points: in an empty house, someone is
+running a tap, a shower or a toilet. Or an ice maker filling, or a toilet
+valve topping up the tank, so on its own it never opens an incident; it adds
+to one where something already says a person may be inside (see
+[Backing up](scoring.md#backing-up)).
 
 One field is enough, and it should only hold meters people's use shows up
 on. Leave out irrigation meters: sprinklers run on schedules, so they'd only
@@ -282,8 +301,8 @@ What's left, the residual, is watched for a step up of at least 100 W
 last*). That scores `load_residual`, 10 points, once per step.
 
 It scores low because it's indirect: a fridge's defrost cycle or a dryer you
-forgot to list can produce the same step. On its own it never alerts; it
-backs up other signs.
+forgot to list can produce the same step. On its own it never opens an
+incident; it backs up other signs that someone is inside.
 
 A drop as big as a step must last as long before SIEM takes it as the new
 normal. An EV charger reporting 7 kW a moment before the house meter catches
@@ -464,8 +483,10 @@ between words is the same.
 | A window | Device class *window*, or *window* anywhere | **Scoring:** never a way in or out for guests |
 | The garage door | Device class *garage door*, or *garage* anywhere | **Scoring:** a way out for guests only if you said people leave through it; see [the garage door](#the-garage-door) |
 | Camera person detection | The word *person*, *persons* or *people* | **Scoring:** the strongest occupancy source |
+| An appliance that runs on its own | The word *fridge*, *minifridge*, *freezer*, *refrigerator*, *kegerator*, *cooler*, *heater*, *boiler*, *furnace*, *hvac*, *ac*, *aircon*, *conditioner*, *dehumidifier*, *humidifier*, *pump*, *compressor*, *aquarium*, *ups*, *server*, *rack*, *nas*, *router* or *modem* (or a plural), in the power sensor's name or its device's | **Scoring:** that power sensor never scores `appliance_on`. Read as things happen |
 | An outdoor room | An area named with *yard*, *driveway*, *porch*, *patio*, *outside*, *outdoor*, *exterior*, *garden*, *deck*, *balcony* or *pool*, anywhere | Setup ticks *Outdoors* for it |
 | Guest and service visits | A calendar event title starting *Guest:* or *Service:* | **Scoring:** guest or service mode; see [the calendar](#calendar-guest-sensors-and-service-sensors) |
+| A power sensor on something that runs on its own | The word *fridge*, *minifridge*, *freezer*, *refrigerator*, *kegerator*, *cooler*, *icemaker*, *ice*, *heater*, *boiler*, *furnace*, *hvac*, *ac*, *aircon*, *conditioner*, *dehumidifier*, *humidifier*, *softener*, *pump*, *sump*, *compressor*, *aquarium*, *ups*, *server*, *nas*, *router* or *modem*, or *fridges*, *freezers*, *refrigerators*, *heaters*, *pumps* or *servers*, in the sensor's name, its registry name or its device's | **Scoring:** never `appliance_on`, even if you picked it; see [appliance power sensors](#appliance-power-sensors) |
 
 Whether a contact is a gate (for its points) and whether an occupancy sensor
 is person detection are read when you save the room, so after renaming one,
@@ -479,12 +500,24 @@ save its room again in **Configure**. The rest are read as things happen.
   state changes carry. Users only matter to SIEM for this one distinction.
 - **An entity coming back** after a restart or a reconnect, even if it comes
   back on, and a sensor unavailable for less than two minutes. A sensor that
-  stays unavailable longer, or is already unavailable when Home Assistant has
-  started, scores `sensor_offline`, 20 points in an empty house, and if the
-  house is still empty an hour later, a break-glass message. It counts once
-  per incident, however many sensors go and however spread out (a hub
-  dying takes them a minute apart), and a sensor that keeps dropping out
-  counts at most once an hour.
+  stays unavailable longer, or is newly unavailable when Home Assistant has
+  started, scores `sensor_offline`, 15 points in an empty house: below
+  verify, since one sensor dropping out is usually a battery. More going in
+  the same incident (a hub dying takes them a minute apart) add two thirds as
+  much again, once, which is a verify. A sensor that keeps dropping out counts
+  at most once an hour. If it went while the house was empty, and is still
+  out an hour later, that's a break-glass message, once per outage. One that
+  went while people were home is a repair job, not a break-in: the digest
+  lists every sensor that is unavailable, and since when. SIEM remembers
+  outages across restarts, so a sensor that was already dead isn't news
+  again after one.
+- **Entities Home Assistant no longer has.** Removed, disabled, or left
+  behind by an integration that no longer provides them (still only Home
+  Assistant's placeholder two hours after it started, though the integration
+  is running: until then it may be a device that was unreachable, and counts
+  as offline). They aren't offline, they're gone: SIEM leaves them out, and a repair in **Settings >
+  System > Repairs** lists them so you can take them out of SIEM's
+  settings.
 - **Lock state changes, cameras, and power sensors in outdoor rooms,** for
   the reasons above.
 

@@ -1,4 +1,8 @@
 # The core tests need only pytest. The plugin below pins Home Assistant itself
 # and runs the tests under tests/ha against a real core.
 pytest-homeassistant-custom-component==0.13.373
+# What Home Assistant 2026.10.2 pins for Bluetooth (homeassistant/package_constraints.txt), which the plugin leaves
+# open: habluetooth 10 dropped util.recover_adapter, and every test errors at setup. Bump with the plugin.
+bleak==3.0.2
+habluetooth==7.1.2
 ruff>=0.9

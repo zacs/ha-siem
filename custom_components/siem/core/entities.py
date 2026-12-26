@@ -19,6 +19,15 @@ INTERIOR_DOOR_KEYWORDS: tuple[str, ...] = (
 MAIL_WORDS: tuple[str, ...] = ("mail", "letterbox", "letter box", "postbox", "post box", "parcel")
 # Things outside the house that you open, matched at the start of a word: "Garden Shed", not "Finished Basement".
 OUTDOOR_THING_WORDS: tuple[str, ...] = ("shed", "storage", "barn", "outbuilding", *MAIL_WORDS)
+# Appliances that switch themselves on, as whole words of a power sensor's name or its device's: a fridge's compressor,
+# a water heater keeping its tank hot, a sump pump. Their power says nothing about a person. Not "rack": a media or AV
+# rack is a TV and an amplifier someone switches on, and a server rack says "server".
+RUNS_ON_ITS_OWN_WORDS: tuple[str, ...] = (
+    "fridge", "fridges", "minifridge", "freezer", "freezers", "refrigerator", "refrigerators", "kegerator", "cooler",
+    "icemaker", "ice", "heater", "heaters", "boiler", "furnace", "hvac", "ac", "aircon", "conditioner", "dehumidifier",
+    "humidifier", "softener", "pump", "pumps", "sump", "compressor", "aquarium", "ups", "server", "servers", "nas",
+    "router", "modem",
+)
 EXTERIOR_AREA_KEYWORDS: tuple[str, ...] = (
     "yard", "driveway", "porch", "patio", "outside", "outdoor", "exterior", "garden", "deck", "balcony", "pool",
 )
@@ -77,6 +86,11 @@ def is_interior_door_name(*names: str | None) -> bool:
 def is_mailbox(*names: str | None) -> bool:
     """Return True for a mailbox, letterbox or parcel box contact."""
     return _starts_word(MAIL_WORDS, *names)
+
+
+def runs_on_its_own(*names: str | None) -> bool:
+    """Return True when a power sensor's name reads as an appliance that cycles by itself: "Water Heater", "Garage Fridge"."""
+    return _says(RUNS_ON_ITS_OWN_WORDS, *names)
 
 
 def is_gate(*names: str | None) -> bool:

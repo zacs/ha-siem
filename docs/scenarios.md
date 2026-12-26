@@ -59,9 +59,15 @@ in bed; with nobody home, it's inside the night window.
 | A light switched by its own app, such as a Hue schedule | Vacant | Verify; see below |
 | Z-Wave JS restarts | Vacant | Nothing |
 | The Z-Wave stick dies on vacation | Vacant | Verify after two minutes, break glass after an hour |
+| A motion sensor's battery dies while you're home, then you leave | Family, then vacant | Nothing; the digest lists it as unavailable |
+| Home Assistant restarts on vacation with a sensor still dead | Vacant | Nothing more: the break glass already went out for that outage |
+| A sensor you removed from Home Assistant is still in SIEM's settings | Vacant | Nothing; a repair lists it |
+| The fridge, the water heater, the ice maker, in an empty house | Vacant | Nothing |
+| An automation closes the blinds and the kitchen motion sensor sees them | Vacant | Nothing |
+| A Wi-Fi motion sensor at the door fires every ten minutes with nobody there | Vacant | Nothing |
 | A Zigbee stick dies and its sensors drop out a minute apart | Vacant | One verify; never the alarm |
-| A window sensor drops out for three minutes every ten | Vacant | At most a verify an hour |
-| The back door's sensor dies while SIEM is reloading | Vacant | Verify after two minutes, break glass after an hour, as if it had died while watched |
+| A window sensor drops out for three minutes every ten | Vacant | Nothing: one sensor is below verify, and counts at most once an hour |
+| The back door's sensor dies while SIEM is reloading | Vacant | Break glass after an hour, as if it had died while watched |
 | Someone lingers in the backyard at 1 a.m. while you sleep | Family, night | Verify, again once the score has doubled, never past verify |
 | Someone comes through the side gate at 1 a.m. while you sleep | Family, night | Deter (64) |
 | Gate, back door, kitchen, at 3 a.m. | Family, night | Alarm; the trigger a minute later |

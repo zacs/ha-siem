@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, Supp
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
 import voluptuous as vol
 
@@ -93,8 +94,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: SiemConfigEntry) -> boo
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: SiemConfigEntry) -> None:
-    """Delete the store when the entry is removed."""
+    """Delete the store, and the repair listing entities SIEM no longer finds, when the entry is removed."""
     await SiemStore(hass).async_remove()
+    ir.async_delete_issue(hass, c.DOMAIN, f"missing_entities_{entry.entry_id}")
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: SiemConfigEntry) -> None:

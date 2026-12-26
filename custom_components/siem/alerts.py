@@ -1,4 +1,4 @@
-"""Alerts: siem_notification events for escalations and break-glass, with the incident described for automations."""
+"""Alerts: siem_notification events for escalations, break-glass and house mode changes, with the incident described for automations."""
 
 from __future__ import annotations
 
@@ -11,10 +11,10 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .const import CATEGORY_BREAK_GLASS, EVENT_NOTIFICATION, SNAPSHOT_DIR, SNAPSHOT_KEEP, SNAPSHOT_TIMEOUT_S
+from .const import CATEGORY_BREAK_GLASS, CATEGORY_HOUSE_MODE, EVENT_NOTIFICATION, SNAPSHOT_DIR, SNAPSHOT_KEEP, SNAPSHOT_TIMEOUT_S
 from .core.entities import room_cameras
 from .core.incident import EVENT_TIER_CHANGED, Incident, IncidentEvent
-from .core.messages import alert_message, alert_title, timeline_line
+from .core.messages import alert_message, alert_title, house_mode_message, house_mode_title, timeline_line
 from .core.rules import describe
 from .core.scoring import TIER_VERIFY, tier_rank
 
@@ -114,7 +114,10 @@ class Alerts:
         ``snapshot`` is a path only when its file is there, and None otherwise, so an automation that attaches it
         never names a file that was never written.
         """
-        payload = {"incident": None, "snapshot": None, "again": False, "summary": None, "label_url": None, **data}
+        payload = {
+            "incident": None, "snapshot": None, "again": False, "summary": None, "label_url": None,
+            "house_mode": self.coordinator.house_mode, "previous_house_mode": None, **data,
+        }
         payload.update(category=category, title=title, message=message)
         self.hass.bus.async_fire(EVENT_NOTIFICATION, payload, context=self.context())
 
@@ -160,6 +163,19 @@ class Alerts:
             f"{message}. House {c.house_text}.",
             incident=self.incident_payload(incident) if incident else None,
             label_url=c.label_url if incident else None,
+        )
+
+    def house_mode_changed(self, previous: str, note: str | None = None, *, while_down: bool = False) -> None:
+        """Say who is home now, and why: family, guest, service and vacant decide how much everything counts.
+
+        No incident rides along, even with one open: a phone would file the change under that incident's alert.
+        """
+        c = self.coordinator
+        self.fire(
+            CATEGORY_HOUSE_MODE,
+            house_mode_title(c.house_mode),
+            house_mode_message(previous, c.house_mode, c.modes.reason(c.now()), note, while_down=while_down),
+            previous_house_mode=previous,
         )
 
     def snapshot_dir(self) -> Path:

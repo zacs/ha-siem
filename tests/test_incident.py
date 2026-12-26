@@ -93,7 +93,24 @@ def test_chain_multipliers(engine):
     assert light.points == 45 * 1.5
     engine.add("manual_unlock", mode="vacant", now=50)
     tv = engine.add("appliance_on", mode="vacant", now=60)
-    assert tv.points == 70
+    assert tv.points == 30
+
+
+def test_a_chain_needs_its_first_rule_to_come_first(engine):
+    """Someone already in the room when a door sensor fires did not come in through that door."""
+    engine.add("interior_occupied", mode="vacant", now=0)
+    engine.add("door_csi_motion", mode="vacant", now=200)
+    again = engine.add("interior_occupied", mode="vacant", now=400)
+    assert again.multiplier == 1.0
+
+
+def test_open_with_reads_the_incident_a_rule_would_join(engine):
+    assert not engine.open_with({"interior_occupied"}, 0)
+    engine.add("exterior_occupied", mode="vacant", now=0)
+    assert not engine.open_with({"interior_occupied"}, 10)
+    engine.add("interior_occupied", mode="vacant", now=20)
+    assert engine.open_with({"interior_occupied"}, 30)
+    assert not engine.open_with({"interior_occupied"}, 20 + 4 * 3600), "long decayed and past the join window"
 
 
 def test_chain_only_inside_window(engine):

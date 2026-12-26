@@ -97,7 +97,7 @@ DEFAULT_DIGEST_TIMES = ["08:00"]
 # Events SIEM fires for automations to build on.
 EVENT_INCIDENT = "siem_incident"
 EVENT_NOTIFICATION = "siem_notification"
-CATEGORY_BREAK_GLASS, CATEGORY_DIGEST = "break_glass", "digest"
+CATEGORY_BREAK_GLASS, CATEGORY_DIGEST, CATEGORY_HOUSE_MODE = "break_glass", "digest", "house_mode"
 
 # Events SIEM listens to.
 EVENT_ZWAVE_NOTIFICATION = "zwave_js_notification"
@@ -126,6 +126,11 @@ OFFLINE_GRACE_S = 120
 OFFLINE_BREAK_GLASS_S = 3600
 # A sensor that keeps dropping out counts at most once this often.
 OFFLINE_RESCORE_S = 3600
+# How often SIEM looks again for configured entities Home Assistant no longer has.
+MISSING_RECHECK_S = 3600
+# How long an entity Home Assistant restored for an integration that loaded stays an outage before it counts as no
+# longer provided: past the break glass, so a device that was unreachable at start in an empty house is still told.
+MISSING_GRACE_S = OFFLINE_BREAK_GLASS_S + MISSING_RECHECK_S
 # The same entity (a light: the same room) scores the same rule at most once per cooldown: a door used to come in
 # and to go out is one visit, a contact bouncing is one opening, a group of bulbs is one switch.
 COOLDOWN_S = 300
@@ -140,6 +145,8 @@ READ_ONLY_SERVICES = frozenset(
 # switched something (a smart plug, a TV through its integration), whose power climbs a little later.
 COMMANDED_LIGHT_S = 30
 COMMANDED_POWER_S = 120
+# Motion in a room where Home Assistant just moved blinds or shades: the blinds, or the light through them.
+COMMANDED_COVER_S = 120
 # Everything seen outside counts as one "someone is outside" window, credited again every ten minutes: someone who
 # stays out there reaches verify in about twenty, while a visit to the door stays below it.
 OUTSIDE_WINDOW_S = 600

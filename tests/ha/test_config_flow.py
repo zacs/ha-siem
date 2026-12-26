@@ -43,7 +43,7 @@ async def test_full_flow_prefills_rooms(hass):
     assert room["perimeter"] == [ids["back"]]
     assert room["interior_doors"] == [ids["fridge"]]
     assert room["lights"] == [ids["lamp"]]
-    assert room["power"] == [ids["plug"]]
+    assert not room.get("power"), "power sensors are picked by hand: most in a room run on their own"
     assert room["outdoors"] is False
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {k: v for k, v in room.items() if v})
     assert result["step_id"] == "house"
@@ -78,7 +78,7 @@ async def test_options_edit_points_engine_and_strength(hass, freezer):
     assert result["type"] is FlowResultType.MENU
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "rules"})
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"rule": "appliance_on"})
-    assert suggested(result) == {"vacant": 35, "guest": 0, "service": 0, "family": 0, "night": 35}
+    assert suggested(result) == {"vacant": 15, "guest": 0, "service": 0, "family": 0, "night": 15}
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"vacant": 10, "guest": 0, "service": 0, "family": 0, "night": 5})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
@@ -126,7 +126,7 @@ async def test_migration_from_1_1(hass, hass_storage, freezer):
     assert entry.data["entities"]["sensor.coffee_power"] == {"role": "power", "room": "kitchen", "threshold": 30}
     assert "alarm_control_panel.house" in entry.runtime_data.meta
     assert entry.options["rules"] == {
-        "appliance_on": {"points": {"vacant": 20, "guest": 0, "service": 0, "family": 0, "night": 35}},
+        "appliance_on": {"points": {"vacant": 20, "guest": 0, "service": 0, "family": 0, "night": 15}},
         "gate_opened": {"points": {"vacant": 25, "guest": 5, "service": 5, "family": 0, "night": 30}},
     }
     coordinator = entry.runtime_data

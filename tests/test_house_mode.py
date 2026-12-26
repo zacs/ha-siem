@@ -363,3 +363,47 @@ def test_override():
     assert machine.mode(0) == "vacant"
     with pytest.raises(ValueError):
         machine.set_override("party")
+
+
+def test_reason_says_why_the_house_is_in_its_mode():
+    machine = HouseModeMachine(0)
+    assert machine.reason(0) == "nobody is home"
+    machine.set_presence(True, 10)
+    assert machine.reason(10) == "a resident is home"
+    machine.set_presence(False, 20)
+    assert machine.reason(30) == f"a resident left less than {FAMILY_LINGER_S // 60} minutes ago"
+    machine.set_guest_presence(True, 40)
+    assert machine.reason(20 + FAMILY_LINGER_S) == "a guest's phone is home"
+    machine.set_guest_presence(False, 50)
+    assert machine.reason(20 + FAMILY_LINGER_S) == f"a guest's phone left less than {GUEST_LINGER_S // 60} minutes ago"
+    assert machine.reason(50 + GUEST_LINGER_S) == "nobody is home"
+
+
+def test_reason_for_someone_let_in_and_a_forced_mode():
+    machine = HouseModeMachine(0)
+    machine.let_in(100, from_outside=True)
+    assert machine.reason(100) == "someone was let in and is expected through a door"
+    assert machine.door_opened(130) == DOOR_ENTRY
+    assert machine.reason(130) == "someone let in with a code is inside"
+    machine.set_override("service")
+    assert machine.reason(140) == "service was set by hand"
+    machine.set_night_window(True)
+    assert machine.reason(140) == "service was set by hand, but nobody works in the house at night"
+
+
+def test_reason_for_service_at_night():
+    machine = HouseModeMachine(0)
+    machine.set_mode_sensors(False, True, 0)
+    assert machine.reason(0) == "a service sensor is on"
+    machine.set_night_window(True)
+    assert machine.reason(0) == "nobody works in the house at night"
+
+
+def test_when_the_house_emptied_is_the_end_of_the_later_linger():
+    machine = HouseModeMachine(0)
+    assert machine.emptied_at(50_000) == 0.0, "nobody ever seen: empty all along"
+    machine.restore({"last_home_seen": 1000, "last_guest_seen": 1500})
+    assert machine.emptied_at(50_000) == 1500 + GUEST_LINGER_S
+    machine.restore({"last_home_seen": 3000})
+    assert machine.emptied_at(50_000) == 3000 + FAMILY_LINGER_S
+    assert machine.emptied_at(3100) == 3100, "never later than now"

@@ -126,6 +126,15 @@ class HouseModeMachine:
             self._last_home_seen = now
         self._anyone_home = anyone_home
 
+    def emptied_at(self, now: float) -> float:
+        """Return a best guess at when the house last emptied, for a start that doesn't know.
+
+        The last resident and the last guest each count as home for their linger after they were last seen, so the
+        house emptied when the later linger ended. Nobody ever seen home: it has been empty all along (0).
+        """
+        ends = [seen + linger for seen, linger in ((self._last_home_seen, FAMILY_LINGER_S), (self._last_guest_seen, GUEST_LINGER_S)) if seen is not None]
+        return min(now, max(ends)) if ends else 0.0
+
     def set_guest_presence(self, anyone_here: bool, now: float) -> None:
         """Record whether any guest's device tracker is home."""
         if anyone_here or self._guest_here:
@@ -283,6 +292,35 @@ class HouseModeMachine:
         if self._service(now):
             return MODE_SERVICE
         return MODE_VACANT
+
+    def reason(self, now: float) -> str:
+        """Return why the house is in its current mode, in words for a notification: "a guest's phone is home"."""
+        mode = self.mode(now)
+        if self.override:
+            if mode != self.override:
+                return f"{self.override} was set by hand, but nobody works in the house at night"
+            return f"{mode} was set by hand"
+        if mode == MODE_FAMILY:
+            return "a resident is home" if self._anyone_home else f"a resident left less than {FAMILY_LINGER_S // 60} minutes ago"
+        if mode == MODE_GUEST:
+            if self.guests_inside:
+                return "someone let in with a code is inside" if self._entered else "someone was let in and is expected through a door"
+            if self._guest_here:
+                return "a guest's phone is home"
+            if self._last_guest_seen is not None and now - self._last_guest_seen < GUEST_LINGER_S:
+                return f"a guest's phone left less than {GUEST_LINGER_S // 60} minutes ago"
+            if self._guest_sensor:
+                return "a guest sensor is on"
+            if self._guest_window and self._guest_window[0] <= now < self._guest_window[1]:
+                return "a Guest calendar event is on"
+            if self._guest_end is not None and now < self._guest_end + GUEST_AFTER_END_S:
+                return f"someone was let in or a guest visit ended less than {GUEST_AFTER_END_S // 3600} hours ago"
+            return f"after a guest visit, someone was active in the last {GUEST_QUIET_S // 60} minutes"
+        if mode == MODE_SERVICE:
+            return "a service sensor is on" if self._service_sensor else "a Service calendar event is on"
+        if self._night_window and (self._service_sensor or (self._service_window and self._service_window[0] <= now < self._service_window[1])):
+            return "nobody works in the house at night"
+        return "nobody is home"
 
     def night(self, now: float) -> bool:
         """Return True at night: the family's bedtime sources, guests' or the clock, or the clock in an empty house."""

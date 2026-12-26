@@ -1,4 +1,4 @@
-"""HA Store persistence: weights, incidents, digest timestamp, house mode override, and whoever was let in."""
+"""HA Store persistence: weights, incidents, digest timestamp, house mode override, whoever was let in, and outages."""
 
 from __future__ import annotations
 
@@ -9,13 +9,19 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, REMOVED_RULES, RENAMED_MODES, RENAMED_RULES, RETIRED_OVERRIDES
+from .core.rules import HOUSE_MODES
+from .core.weights import ceiling
 
 STORAGE_KEY = f"{DOMAIN}.storage"
 STORAGE_VERSION = 1
 SAVE_DELAY = 5
 MAX_INCIDENTS = 200
 MAX_WEIGHT_CHANGES = 200
-KEYS = ("weights", "incidents", "weight_changes", "last_digest", "override", "override_since", "label_webhook", "house_mode")
+KEYS = ("weights", "incidents", "weight_changes", "last_digest", "override", "override_since", "label_webhook", "house_mode", "announced_mode", "offline", "empty_since")
+
+
+def _record(value: Any) -> dict[str, Any]:
+    return dict(value) if isinstance(value, Mapping) else {}
 
 
 class SiemStore:
@@ -33,12 +39,19 @@ class SiemStore:
         self.label_webhook: str | None = None
         # The house mode machine's state that a restart must not forget: guests let in, the guest clock, the lingers.
         self.house_mode: dict[str, Any] = {}
+        # The house mode last announced, so a change while Home Assistant was down is announced once it is back.
+        self.announced_mode: str | None = None
+        # Sensors unavailable, and whether they were counted and told about, so a restart doesn't make them news again;
+        # and when the house last emptied, which says whether a sensor went while nobody was home.
+        self.offline: dict[str, Any] = {}
+        self.empty_since: float | None = None
 
     async def async_load(self) -> None:
         """Load the file, tolerating a missing or partial one."""
         data = await self._store.async_load() or {}
         weights = (data.get("weights") or {}).items()
-        self.weights = {RENAMED_RULES.get(k, k): float(v) for k, v in weights if k not in REMOVED_RULES}
+        # A weight raised before its rule had a lower ceiling comes back down to it.
+        self.weights = {(rule := RENAMED_RULES.get(k, k)): min(float(v), ceiling(rule)) for k, v in weights if k not in REMOVED_RULES}
         self.incidents = list(data.get("incidents") or [])[-MAX_INCIDENTS:]
         self.weight_changes = list(data.get("weight_changes") or [])[-MAX_WEIGHT_CHANGES:]
         self.last_digest = data.get("last_digest")
@@ -46,7 +59,13 @@ class SiemStore:
         self.override = RETIRED_OVERRIDES.get(override, override)
         self.override_since = data.get("override_since") if self.override else None
         self.label_webhook = data.get("label_webhook")
-        self.house_mode = dict(data.get("house_mode") or {})
+        # Records SIEM wrote itself, but a garbled file must not stop SIEM loading: anything that isn't one starts empty.
+        self.house_mode = _record(data.get("house_mode"))
+        announced = RENAMED_MODES.get(data.get("announced_mode"), data.get("announced_mode"))
+        self.announced_mode = announced if announced in HOUSE_MODES else None
+        self.offline = _record(data.get("offline"))
+        empty_since = data.get("empty_since")
+        self.empty_since = float(empty_since) if isinstance(empty_since, (int, float)) and not isinstance(empty_since, bool) else None
 
     def _data(self) -> dict[str, Any]:
         return {key: getattr(self, key) for key in KEYS}

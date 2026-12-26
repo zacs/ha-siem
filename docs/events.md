@@ -29,13 +29,15 @@ guards.
 
 | Field | Type | What it holds |
 | --- | --- | --- |
-| `category` | string | `verify`, `deter`, `alarm`, `break_glass` or `digest` |
+| `category` | string | `verify`, `deter`, `alarm`, `break_glass`, `house_mode` or `digest` |
 | `title` | string | A short title, such as `SIEM verify: Kitchen` |
 | `message` | string | The alert as plain text: score, house mode (with *at night* when it is) and the latest events |
 | `incident` | object or null | The incident, described below. Set for verify, deter and alarm, and for break glass while an incident is open |
 | `snapshot` | string or null | The path of the snapshot from the room's cameras, only when the file exists and isn't empty. Null when the room has no camera, every camera is unavailable, or the capture failed or wrote nothing |
 | `again` | boolean | True for a second verify alert, sent because the score doubled |
 | `label_url` | string or null | Where a chat button posts a label for this alert's incident; see [the label webhook](blueprints.md#the-label-webhook). Set when `incident` is, and Home Assistant knows its own address |
+| `house_mode` | string | The house mode now: `family`, `guest`, `service` or `vacant` |
+| `previous_house_mode` | string or null | `house_mode` only: the house mode before the change |
 | `summary` | object or null | Digest only: `since`, `until`, `incident_count`, `labels`, `weight_changes` (a count), `counts` (one line of totals), `house_mode`, `forced` (whether the mode was set by hand) and `forced_since` |
 
 When each category fires:
@@ -47,6 +49,14 @@ When each category fires:
   lockout, or a sensor unavailable for over an hour while vacant. One about an
   incident comes after that incident's `siem_incident` `opened`, and before
   its `verify`, `deter` or `alarm`.
+- `house_mode` whenever who is home changes: family, guest, service or
+  vacant, set by hand or worked out. The message says from what to what and
+  why, such as *Guest to vacant: nobody is home*, and, when someone let in with
+  a code stopped counting as inside, why. Never with an incident, so a phone
+  doesn't file it under an alert. Not for the mode found when Home Assistant
+  starts, unless it differs from the last one announced: a change while Home
+  Assistant or SIEM was down is announced once Home Assistant has started,
+  and says so.
 - `digest` at each digest time, or when you run `siem.run_digest` (but not
   for a preview).
 

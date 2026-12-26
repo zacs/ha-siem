@@ -174,8 +174,10 @@ counts for nothing. Labels nudge the weights of the rules involved up or down.
   Assistant and look like a hand on the switch. Make schedules in Home
   Assistant, or leave those lights out.
 - **Power sensors are for appliances people switch on**: a TV, a kettle, a
-  coffee maker. A fridge or a heater cycles on its own and will look like
-  someone using it.
+  coffee maker. One named like a fridge, freezer, heater or pump is ignored,
+  and even a kettle only backs up a door or someone in a room. A fridge on a
+  plug called "Plug 3" still looks like someone using it, so name it or
+  leave it out.
 - **Pets** set off motion sensors. Set the ones they reach to weak.
 
 ## Entities and actions

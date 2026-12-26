@@ -62,6 +62,12 @@ async def test_phone_package_labels_and_replaces(hass, freezer):
     await hass.services.async_call("siem", "run_digest", {}, blocking=True)
     await settle(hass)
     assert len(pushes) == 2
+    # Who is home changing is pushed, quietly.
+    flip(hass, "device_tracker.alice_phone", "home")
+    await settle(hass)
+    push = pushes[-1].data
+    assert push["message"] == "Vacant to family: a resident is home."
+    assert push["data"]["push"] == {"interruption-level": "passive"} and push["data"]["importance"] == "low"
 
 
 async def test_mattermost_package_buttons_label_through_siems_webhook(hass, freezer, hass_client):
