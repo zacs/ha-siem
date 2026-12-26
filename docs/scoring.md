@@ -179,7 +179,9 @@ Label an incident from the buttons on its notifications, from
 `select.siem_label_last_incident`, or with the `siem.label_incident` action
 ([all the ways](events.md#labelling)). *False alarm* lowers the weight of
 every rule in the incident by 10%, to no less than 0.3. *Real* raises them by
-10%, to no more than 1.5. *That's me* and *Guest* are recorded and leave the
+10%, to no more than 1.5, except `sensor_offline`, which stays at 1.0 or
+below: one sensor dropping out never reaches verify, and in a real break-in
+it is a bystander to the signs that made it real. *That's me* and *Guest* are recorded and leave the
 weights alone: the sensors were right and presence detection was late, and
 lowering the weights would only blunt the next real break-in.
 

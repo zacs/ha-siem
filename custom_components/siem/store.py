@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, REMOVED_RULES, RENAMED_MODES, RENAMED_RULES, RETIRED_OVERRIDES
+from .core.weights import ceiling
 
 STORAGE_KEY = f"{DOMAIN}.storage"
 STORAGE_VERSION = 1
@@ -46,7 +47,8 @@ class SiemStore:
         """Load the file, tolerating a missing or partial one."""
         data = await self._store.async_load() or {}
         weights = (data.get("weights") or {}).items()
-        self.weights = {RENAMED_RULES.get(k, k): float(v) for k, v in weights if k not in REMOVED_RULES}
+        # A weight raised before its rule had a lower ceiling comes back down to it.
+        self.weights = {(rule := RENAMED_RULES.get(k, k)): min(float(v), ceiling(rule)) for k, v in weights if k not in REMOVED_RULES}
         self.incidents = list(data.get("incidents") or [])[-MAX_INCIDENTS:]
         self.weight_changes = list(data.get("weight_changes") or [])[-MAX_WEIGHT_CHANGES:]
         self.last_digest = data.get("last_digest")

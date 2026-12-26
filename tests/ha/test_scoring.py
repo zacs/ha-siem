@@ -355,6 +355,14 @@ async def test_a_garbled_store_doesnt_stop_siem_loading(hass, hass_storage, free
     assert entry.runtime_data.offline.since == {} and hass.states.get("sensor.siem_house_mode").state == "vacant"
 
 
+async def test_an_offline_weight_raised_before_its_ceiling_comes_back_down(hass, hass_storage, freezer):
+    """Labels used to raise sensor_offline to 1.5, where one dead sensor reached verify; loaded, it is back at 1.0."""
+    weights = {"sensor_offline": 1.4641, "interior_occupied": 1.4641, "light_physical": 0.9}
+    hass_storage["siem.storage"] = {"version": 1, "minor_version": 1, "key": "siem.storage", "data": {"weights": weights}}
+    entry = await setup_siem(hass)
+    assert entry.runtime_data.store.weights == {"sensor_offline": 1.0, "interior_occupied": 1.4641, "light_physical": 0.9}
+
+
 async def test_removing_siem_removes_its_repair(hass, freezer):
     entry = await setup_siem(hass, house={"lcm_events": ["event.lcm_pat", "event.gone"]})
     await tick(hass, freezer, 3601)
