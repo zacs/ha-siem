@@ -22,10 +22,17 @@ def house_mode_title(mode: str) -> str:
     return f"SIEM: house now {mode}"
 
 
-def house_mode_message(previous: str, mode: str, reason: str, note: str | None = None) -> str:
-    """Return the body of a house mode change: from what to what, why, and why someone let in stopped counting."""
-    head = f"{previous.capitalize()} to {mode}: {reason}."
-    return f"{head}\nWhoever was let in no longer counts as inside: {note}." if note else head
+def house_mode_message(previous: str, mode: str, reason: str, note: str | None = None, *, while_down: bool = False) -> str:
+    """Return the body of a house mode change: from what to what, why, and why someone let in stopped counting.
+
+    ``while_down``: the change happened while Home Assistant or SIEM wasn't running, and is only told now.
+    """
+    lines = [f"{previous.capitalize()} to {mode}: {reason}."]
+    if note:
+        lines.append(f"Whoever was let in no longer counts as inside: {note}.")
+    if while_down:
+        lines.append("It changed while Home Assistant or SIEM was restarting.")
+    return "\n".join(lines)
 
 
 def alert_message(score: float, mode: str, lines: Iterable[str], *, again: bool = False) -> str:

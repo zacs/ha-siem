@@ -188,6 +188,8 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._processed: tuple[str, bool, bool] | None = None
         # Why guests let in stopped counting, told with the house mode change it brings, if it brings one.
         self._mode_note: str | None = None
+        # Whether the house mode change about to be announced happened while Home Assistant or SIEM was down.
+        self._mode_while_down = False
         self.alarm_trigger = False
         # The context of what SIEM is reacting to, which its entities write their states under (as template and group
         # entities do), so the logbook's "What happened" names the door, the person or the action behind a change. The
@@ -301,6 +303,31 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.publish(now, force=True)
         # A sensor that died before a restart or reload never reports going offline; look once everything has loaded.
         self._unsubs.append(async_at_started(self.hass, self._seed_offline))
+        self._unsubs.append(async_at_started(self.hass, self._announce_downtime_mode))
+
+    @callback
+    def _announce_downtime_mode(self, _hass: HomeAssistant) -> None:
+        """Once Home Assistant has started, announce a house mode that changed while it or SIEM was down.
+
+        Setup takes the mode it finds as already announced; waiting for the start lets the people and trackers load
+        first, so a mode they are still settling isn't news. A first start has nothing to compare with.
+        """
+        now = self.now()
+        self._refresh_mode(now)
+        announced = self.store.announced_mode
+        if announced is None or announced == self.house_mode:
+            self._remember_announced()
+            return
+        _LOGGER.debug("House mode changed while SIEM was down: %s -> %s", announced, self.house_mode)
+        _, night, window = self._processed or (announced, self.night, self.night_window)
+        self._processed = (announced, night, window)
+        self._mode_while_down = True
+        self._process(now)
+
+    def _remember_announced(self) -> None:
+        if self.store.announced_mode != self.house_mode:
+            self.store.announced_mode = self.house_mode
+            self.store.async_schedule_save()
 
     @callback
     def _seed_offline(self, _hass: HomeAssistant) -> None:
@@ -564,9 +591,10 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         changed = previous != current
         if previous[0] != self.house_mode:
             _LOGGER.debug("House mode %s -> %s", previous[0], self.house_mode)
-            self.alerts.house_mode_changed(previous[0], self._mode_note)
+            self.alerts.house_mode_changed(previous[0], self._mode_note, while_down=self._mode_while_down)
+            self._remember_announced()
         # Why someone let in stopped counting only explains the change it came with.
-        self._mode_note = None
+        self._mode_note, self._mode_while_down = None, False
         if previous[1] != self.night:
             _LOGGER.debug("Night %s (%s mode)", "starts" if self.night else "ends", self.house_mode)
         if changed:

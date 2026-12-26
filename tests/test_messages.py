@@ -19,3 +19,10 @@ def test_house_mode_message_says_from_what_to_what_and_why():
     assert house_mode_message("guest", "vacant", "nobody is home", "a resident came home").splitlines()[1] == (
         "Whoever was let in no longer counts as inside: a resident came home."
     )
+
+
+def test_a_house_mode_change_while_down_says_so():
+    assert house_mode_message("family", "vacant", "nobody is home", while_down=True).splitlines() == [
+        "Family to vacant: nobody is home.",
+        "It changed while Home Assistant or SIEM was restarting.",
+    ]

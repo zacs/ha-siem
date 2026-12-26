@@ -165,7 +165,7 @@ class Alerts:
             label_url=c.label_url if incident else None,
         )
 
-    def house_mode_changed(self, previous: str, note: str | None = None) -> None:
+    def house_mode_changed(self, previous: str, note: str | None = None, *, while_down: bool = False) -> None:
         """Say who is home now, and why: family, guest, service and vacant decide how much everything counts.
 
         No incident rides along, even with one open: a phone would file the change under that incident's alert.
@@ -174,7 +174,7 @@ class Alerts:
         self.fire(
             CATEGORY_HOUSE_MODE,
             house_mode_title(c.house_mode),
-            house_mode_message(previous, c.house_mode, c.modes.reason(c.now()), note),
+            house_mode_message(previous, c.house_mode, c.modes.reason(c.now()), note, while_down=while_down),
             previous_house_mode=previous,
         )
 

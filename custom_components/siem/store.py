@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, REMOVED_RULES, RENAMED_MODES, RENAMED_RULES, RETIRED_OVERRIDES
+from .core.rules import HOUSE_MODES
 from .core.weights import ceiling
 
 STORAGE_KEY = f"{DOMAIN}.storage"
@@ -16,7 +17,7 @@ STORAGE_VERSION = 1
 SAVE_DELAY = 5
 MAX_INCIDENTS = 200
 MAX_WEIGHT_CHANGES = 200
-KEYS = ("weights", "incidents", "weight_changes", "last_digest", "override", "override_since", "label_webhook", "house_mode", "offline", "empty_since")
+KEYS = ("weights", "incidents", "weight_changes", "last_digest", "override", "override_since", "label_webhook", "house_mode", "announced_mode", "offline", "empty_since")
 
 
 def _record(value: Any) -> dict[str, Any]:
@@ -38,6 +39,8 @@ class SiemStore:
         self.label_webhook: str | None = None
         # The house mode machine's state that a restart must not forget: guests let in, the guest clock, the lingers.
         self.house_mode: dict[str, Any] = {}
+        # The house mode last announced, so a change while Home Assistant was down is announced once it is back.
+        self.announced_mode: str | None = None
         # Sensors unavailable, and whether they were counted and told about, so a restart doesn't make them news again;
         # and when the house last emptied, which says whether a sensor went while nobody was home.
         self.offline: dict[str, Any] = {}
@@ -58,6 +61,8 @@ class SiemStore:
         self.label_webhook = data.get("label_webhook")
         # Records SIEM wrote itself, but a garbled file must not stop SIEM loading: anything that isn't one starts empty.
         self.house_mode = _record(data.get("house_mode"))
+        announced = RENAMED_MODES.get(data.get("announced_mode"), data.get("announced_mode"))
+        self.announced_mode = announced if announced in HOUSE_MODES else None
         self.offline = _record(data.get("offline"))
         empty_since = data.get("empty_since")
         self.empty_since = float(empty_since) if isinstance(empty_since, (int, float)) and not isinstance(empty_since, bool) else None
