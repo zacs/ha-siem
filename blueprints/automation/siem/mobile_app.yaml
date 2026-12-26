@@ -6,8 +6,8 @@ blueprint:
     That's me, Real and Guest. Each button labels its own incident, however
     many alerts have come since. When the incident is labelled, from a phone or
     anywhere else, the notification is replaced by one that says so. Alarm and
-    break-glass alerts break through Focus on iOS. Android shows the first
-    three buttons.
+    break glass (a door opened with a key) break through Focus on iOS. Android
+    shows the first three buttons.
   domain: automation
   author: zacs
   source_url: https://github.com/zacs/ha-siem/blob/main/blueprints/automation/siem/mobile_app.yaml
@@ -24,7 +24,7 @@ blueprint:
     categories:
       name: Alerts
       description: Which of SIEM's alerts to push.
-      default: [verify, deter, alarm, break_glass, house_mode]
+      default: [verify, deter, alarm, break_glass, outage, house_mode]
       selector:
         select:
           multiple: true
@@ -35,8 +35,10 @@ blueprint:
               value: deter
             - label: Alarm
               value: alarm
-            - label: Break glass
+            - label: Break glass (a door opened with a key)
               value: break_glass
+            - label: Sensor outages
+              value: outage
             - label: House mode changes
               value: house_mode
             - label: Digest

@@ -9,9 +9,9 @@
 # for the presses itself; nothing else is needed for the labels to land.
 #
 # When the incident is labelled, from a phone or anywhere else, the alert is
-# replaced by one that says who answered and how. Alarm and break-glass alerts
-# are time sensitive, so they break through Focus on iOS. Android shows the
-# first three buttons only.
+# replaced by one that says who answered and how. Alarm and break glass (a door
+# opened with a key) are time sensitive, so they break through Focus on iOS.
+# Android shows the first three buttons only.
 #
 # The same automation as the "SIEM alerts to phones" blueprint.
 #
@@ -44,8 +44,9 @@ automation:
       phones:
         - notify.mobile_app_your_phone
       # EDIT: which alerts to push. Add digest for the daily summary; house_mode
-      # is who is home changing (family, guest, service or vacant), and why.
-      categories: [verify, deter, alarm, break_glass, house_mode]
+      # is who is home changing (family, guest, service or vacant), and why;
+      # outage is sensors unavailable for an hour in an empty house.
+      categories: [verify, deter, alarm, break_glass, outage, house_mode]
       label_names:
         false_alarm: False alarm
         thats_me: That's me

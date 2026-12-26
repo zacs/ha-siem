@@ -22,6 +22,24 @@ the [releases page](https://github.com/zacs/ha-siem/releases).
 
 ### Changed
 
+- **Breaking: break glass means a door opened with a key.** It used to be a
+  side message for a hand unlock in an empty house, a keypad lockout or a long
+  outage, and it never changed the incident's tier. Now a hand unlock with
+  nobody up inside just before, and no resident or guest just come home, is a
+  key, and it escalates the incident at once: to alarm in an empty house or at
+  night with everyone in bed, to deter with the family home and awake. It
+  holds there through the minute's grace before the alarm trigger, so a
+  resident whose phone is late still calls it off. A key with someone up
+  inside first is the thumb-turn and scores nothing, and guest and service
+  modes expect a key. `manual_unlock` points are now 80, 0, 0, 50, 80: the
+  least it scores, topped up to reach its tier.
+- **Breaking: long outages have their own `outage` category.** A sensor
+  unavailable for over an hour in an empty house is no longer `break_glass`.
+  It's an `outage` alert with no incident, pushed normally rather than
+  time-sensitive. The phone blueprint and package push it by default; if you
+  set the blueprint's *Alerts* yourself, add *Sensor outages*.
+- **A keypad lockout is no longer break glass.** It scores `keypad_lockout`
+  like anything else, a verify on its own.
 - **Appliances, water and house power only back up other signs.** A fridge's
   compressor, a water heater keeping its tank hot or an ice maker filling no
   longer opens an incident in an empty house. `appliance_on`, `water_flow`
@@ -43,8 +61,8 @@ the [releases page](https://github.com/zacs/ha-siem/releases).
 
 ### Fixed
 
-- **Break glass for sensors that were already dead.** A sensor that went
-  unavailable while people were home no longer sets off a break-glass message
+- **Outage alerts for sensors that were already dead.** A sensor that went
+  unavailable while people were home no longer sets off an outage alert
   the moment the house empties; only one that goes while it's empty does.
   The digest lists every unavailable sensor and since when instead.
 - **Restarts made old outages news again.** Outages are remembered across

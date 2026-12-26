@@ -97,7 +97,7 @@ DEFAULT_DIGEST_TIMES = ["08:00"]
 # Events SIEM fires for automations to build on.
 EVENT_INCIDENT = "siem_incident"
 EVENT_NOTIFICATION = "siem_notification"
-CATEGORY_BREAK_GLASS, CATEGORY_DIGEST, CATEGORY_HOUSE_MODE = "break_glass", "digest", "house_mode"
+CATEGORY_BREAK_GLASS, CATEGORY_OUTAGE, CATEGORY_DIGEST, CATEGORY_HOUSE_MODE = "break_glass", "outage", "digest", "house_mode"
 
 # Events SIEM listens to.
 EVENT_ZWAVE_NOTIFICATION = "zwave_js_notification"
@@ -123,14 +123,15 @@ SNAPSHOT_KEEP = 200
 TICK_SECONDS = 30
 # A sensor must stay unavailable this long before it scores, so an integration reload or restart does not.
 OFFLINE_GRACE_S = 120
-OFFLINE_BREAK_GLASS_S = 3600
+# An outage that began while the house was empty is told after this long, once per outage.
+OFFLINE_TELL_S = 3600
 # A sensor that keeps dropping out counts at most once this often.
 OFFLINE_RESCORE_S = 3600
 # How often SIEM looks again for configured entities Home Assistant no longer has.
 MISSING_RECHECK_S = 3600
 # How long an entity Home Assistant restored for an integration that loaded stays an outage before it counts as no
-# longer provided: past the break glass, so a device that was unreachable at start in an empty house is still told.
-MISSING_GRACE_S = OFFLINE_BREAK_GLASS_S + MISSING_RECHECK_S
+# longer provided: past the outage alert, so a device that was unreachable at start in an empty house is still told.
+MISSING_GRACE_S = OFFLINE_TELL_S + MISSING_RECHECK_S
 # The same entity (a light: the same room) scores the same rule at most once per cooldown: a door used to come in
 # and to go out is one visit, a contact bouncing is one opening, a group of bulbs is one switch.
 COOLDOWN_S = 300

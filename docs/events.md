@@ -29,10 +29,10 @@ guards.
 
 | Field | Type | What it holds |
 | --- | --- | --- |
-| `category` | string | `verify`, `deter`, `alarm`, `break_glass`, `house_mode` or `digest` |
+| `category` | string | `verify`, `deter`, `alarm`, `break_glass`, `outage`, `house_mode` or `digest` |
 | `title` | string | A short title, such as `SIEM verify: Kitchen` |
 | `message` | string | The alert as plain text: score, house mode (with *at night* when it is) and the latest events |
-| `incident` | object or null | The incident, described below. Set for verify, deter and alarm, and for break glass while an incident is open |
+| `incident` | object or null | The incident, described below. Set for verify, deter, alarm and break glass |
 | `snapshot` | string or null | The path of the snapshot from the room's cameras, only when the file exists and isn't empty. Null when the room has no camera, every camera is unavailable, or the capture failed or wrote nothing |
 | `again` | boolean | True for a second verify alert, sent because the score doubled |
 | `label_url` | string or null | Where a chat button posts a label for this alert's incident; see [the label webhook](blueprints.md#the-label-webhook). Set when `incident` is, and Home Assistant knows its own address |
@@ -45,10 +45,15 @@ When each category fires:
 - `verify` once per incident, when it first reaches the verify tier, and again
   with `again` set if its score doubles while it is still at verify.
 - `deter` and `alarm` every time an incident climbs to that tier.
-- `break_glass` whatever the score: a hand unlock while vacant, a keypad
-  lockout, or a sensor unavailable for over an hour while vacant. One about an
-  incident comes after that incident's `siem_incident` `opened`, and before
-  its `verify`, `deter` or `alarm`.
+- `break_glass` when someone opens a door with a key: a lock unlocked by
+  hand with nobody up inside just before, and no resident or guest just come
+  home. It escalates the incident at once, to alarm in an empty house or at
+  night with everyone in bed, and to deter with the family home and awake. It
+  comes after the incident's `siem_incident` `opened`, and before the `deter`
+  or `alarm` it escalated to.
+- `outage` when sensors have been unavailable for over an hour in an empty
+  house, once per outage, if they went after the house emptied. Never with an
+  incident: it's worth a look, not a break-in.
 - `house_mode` whenever who is home changes: family, guest, service or
   vacant, set by hand or worked out. The message says from what to what and
   why, such as *Guest to vacant: nobody is home*, and, when someone let in with

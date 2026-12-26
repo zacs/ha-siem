@@ -66,11 +66,16 @@ DEFAULT_RULES: dict[str, Rule] = {
         _rule("appliance_on", TAG_INTERIOR, (15, 0, 0, 0, 15), "An appliance turned on"),
         _rule("water_flow", TAG_INTERIOR, (15, 0, 0, 0, 15), "Water is running"),
         _rule("load_residual", TAG_INTERIOR, (10, 0, 0, 0, 0), "The house is drawing power nothing explains"),
-        _rule("manual_unlock", TAG_PERIMETER, (60, 0, 0, 0, 0), "A lock was unlocked by hand"),
+        # Break glass: someone opened a door with a key. It escalates at once, to alarm in an empty house or at night with
+        # everyone in bed, to deter with the family home and awake; the coordinator adds what it takes to get there, so
+        # these points are the least it scores. Guests and service people are expected to have a key. A lock turned by
+        # hand with someone up inside is the thumb-turn and scores nothing. 0 in a mode turns break glass off there.
+        _rule("manual_unlock", TAG_PERIMETER, (80, 0, 0, 50, 80), "A door was unlocked with a key"),
         _rule("pin_not_allowed", TAG_PERIMETER, (30, 30, 30, 20, 20), "A lock was unlocked with a code that is disabled"),
         _rule("keypad_lockout", TAG_PERIMETER, (40, 40, 40, 30, 30), "A keypad locked out after bad codes"),
         # Below verify: one sensor dropping out is usually a battery or the Wi-Fi. Several going together add up to a
-        # verify (see OFFLINE_MORE_SHARE), and an outage while the house is empty is a break glass after an hour.
+        # verify (see OFFLINE_MORE_SHARE), and an outage that began while the house was empty is
+        # told after an hour.
         _rule("sensor_offline", TAG_TAMPER, (15, 0, 0, 0, 0), "A sensor went offline"),
     )
 }

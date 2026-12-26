@@ -1,4 +1,4 @@
-"""Alerts: siem_notification events for escalations, break-glass and house mode changes, with the incident described for automations."""
+"""Alerts: siem_notification events for escalations, break glass, outages and house mode changes, with the incident described for automations."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .const import CATEGORY_BREAK_GLASS, CATEGORY_HOUSE_MODE, EVENT_NOTIFICATION, SNAPSHOT_DIR, SNAPSHOT_KEEP, SNAPSHOT_TIMEOUT_S
+from .const import CATEGORY_BREAK_GLASS, CATEGORY_HOUSE_MODE, CATEGORY_OUTAGE, EVENT_NOTIFICATION, SNAPSHOT_DIR, SNAPSHOT_KEEP, SNAPSHOT_TIMEOUT_S
 from .core.entities import room_cameras
 from .core.incident import EVENT_TIER_CHANGED, Incident, IncidentEvent
 from .core.messages import alert_message, alert_title, house_mode_message, house_mode_title, timeline_line
@@ -154,7 +154,7 @@ class Alerts:
         )
 
     def break_glass(self, message: str) -> None:
-        """Alert on what matters whatever the score: a hand unlock while vacant, a keypad lockout, a long outage."""
+        """Say that someone opened a door with a key, as its incident escalates: deliberate or emergency access."""
         c = self.coordinator
         incident = c.engine.current
         self.fire(
@@ -164,6 +164,10 @@ class Alerts:
             incident=self.incident_payload(incident) if incident else None,
             label_url=c.label_url if incident else None,
         )
+
+    def outage(self, message: str) -> None:
+        """Say that sensors have been unavailable for a long while in an empty house: worth a look, not a break-in."""
+        self.fire(CATEGORY_OUTAGE, "SIEM sensor outage", f"{message}. House {self.coordinator.house_text}.")
 
     def house_mode_changed(self, previous: str, note: str | None = None, *, while_down: bool = False) -> None:
         """Say who is home now, and why: family, guest, service and vacant decide how much everything counts.

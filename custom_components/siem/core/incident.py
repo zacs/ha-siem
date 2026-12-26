@@ -132,6 +132,12 @@ class IncidentEngine:
             return []
         return top_contributors(self.current.contributions, self.weights, now, self.settings.half_life_min, limit)
 
+    def score_joined(self, now: float, at: float) -> float:
+        """Return the score at ``at`` of the incident a rule scored ``now`` would join, 0 when it would open a new one."""
+        if not self._joinable(now):
+            return 0.0
+        return compute_score(self.current.contributions, self.weights, at, self.settings.half_life_min)
+
     def _joinable(self, now: float) -> bool:
         current = self.current
         return current is not None and (now - current.last_event <= self.settings.join_window_s or self.score(now) >= self.settings.close_below)

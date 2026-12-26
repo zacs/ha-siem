@@ -4,7 +4,7 @@ from custom_components.siem.core.offline import OfflineTracker
 
 
 def tracker() -> OfflineTracker:
-    return OfflineTracker(grace_s=120, rescore_s=3600, break_glass_s=3600)
+    return OfflineTracker(grace_s=120, rescore_s=3600, tell_s=3600)
 
 
 def test_an_outage_counts_once_after_the_grace_period():
@@ -28,7 +28,7 @@ def test_a_flaky_sensor_counts_at_most_once_an_hour():
     assert t.due(4200) == ["binary_sensor.window"]
 
 
-def test_break_glass_only_for_outages_that_began_in_an_empty_house():
+def test_told_only_for_outages_that_began_in_an_empty_house():
     """A sensor that died while people were home is a repair job, not a break-in, once they leave."""
     t = tracker()
     t.went_offline("binary_sensor.old", 0)
