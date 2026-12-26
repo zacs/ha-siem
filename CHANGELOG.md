@@ -3,7 +3,7 @@
 Changes in each release, newest first. Releases before 0.0.5 are described on
 the [releases page](https://github.com/zacs/ha-siem/releases).
 
-## Unreleased
+## 0.0.7
 
 ### Added
 
@@ -62,7 +62,6 @@ the [releases page](https://github.com/zacs/ha-siem/releases).
   Their own signs out there no longer extend it forever, so an intruder can't
   hide behind someone who went out to the yard. Someone still out there half an
   hour later is counted again.
-
 - **Breaking: break glass means a door opened with a key.** It used to be a
   side message for a hand unlock in an empty house, a keypad lockout or a long
   outage, and it never changed the incident's tier. Now a hand unlock with
@@ -102,6 +101,17 @@ the [releases page](https://github.com/zacs/ha-siem/releases).
 
 ### Fixed
 
+- **"Real" labels could take one dead sensor to a verify.** Labels can lower
+  `sensor_offline` but never raise it past 1.0, so a single sensor offline
+  stays below verify however many incidents were labelled real.
+- **A sensor dead at boot after everyone left unseen.** When the house
+  emptied while Home Assistant was down, SIEM took its own start as the time
+  it emptied, so a sensor already dead then was never reported. It now
+  estimates the time from when the last resident or guest was home.
+- **A change of who's home during a restart went unannounced.** SIEM
+  remembers the last house mode it announced and, once Home Assistant has
+  started, announces any difference once, saying it changed while Home
+  Assistant or SIEM was restarting.
 - **Outage alerts for sensors that were already dead.** A sensor that went
   unavailable while people were home no longer sets off an outage alert
   the moment the house empties; only one that goes while it's empty does.
@@ -127,8 +137,8 @@ the [releases page](https://github.com/zacs/ha-siem/releases).
   moved the blinds or shades in the last two minutes doesn't count.
 - **A thumb-turn at night, then the door.** A lock unlocked by hand at night,
   just after someone was up inside, keeps them up, so the door opening after
-  it is them going out, not a deter. In a quiet house it counts for nothing:
-  most locks report a key or a picked lock from outside the same way.
+  it is them going out, not a deter. In a quiet house it no longer
+  marks anyone as up, and it is break glass (see above).
 - **Arrivals through another zone.** A phone that passed through a nearby
   zone on the way home is counted as away since it left home, so its arrival
   takes the points off again.
