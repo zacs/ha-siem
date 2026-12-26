@@ -7,43 +7,66 @@
 
 Home Assistant is great at "if this, then that." It is not great at "huh,
 that's weird." A door opening while you're out could be a friend with a key, a
-delivery, or someone who shouldn't be there. Write one automation per sensor
-and you end up with alerts for everything, or alerts you've learned to ignore.
+delivery, or someone who shouldn't be there. If you write one automation per
+sensor, you end up with alerts for everything, or alerts you learn to ignore.
 
-SIEM (security information and event management) borrows an approach tech security
-teams use to watch networks: nothing alerts on its own, but everything adds
-up. Every sensor event becomes a bit of evidence with a score that fades over
-a few minutes. A door opening while the house is empty is worth a look. The
-back door, then motion in the kitchen, then the fridge, all inside five
-minutes, is worth turning on every light and the siren.
+SIEM borrows an idea from the teams that guard company networks (SIEM stands
+for security information and event management). No single sensor raises the
+alarm. Instead, everything that happens adds a few points to a score, and the
+points fade away over time. One door opening while you're out is worth a look.
+The back door, then someone walking through the kitchen, then the fridge
+opening, all within five minutes, is worth turning on every light and the
+siren.
 
-It knows who's home, whether something physically happened or Home Assistant
-did it, and whether it's 2 pm or 2 am. When it gets something wrong, you tell
-it so, and it gets less jumpy about the sensors that misfired.
+SIEM knows who's home, whether it's day or night, and whether something really
+happened in the house or Home Assistant did it (an automation turning on a
+light never counts). It runs on its own. You never have to answer an alert,
+and nothing needs a "maintenance mode": alerts calm down by themselves, and a
+sensor that keeps going off for no reason gets quieter over time.
 
-SIEM is a state machine: sensors go in, state and events come out. It never
-turns on a light, sends a notification or touches your alarm panel. What
-happens at each tier is up to your own automations, so you can watch its
-alerts for a week before you let anything act on them.
+SIEM only watches and reports. It never turns on a light, sends a message or
+arms your alarm. It tells your own automations what it thinks, and they decide
+what to do. That means you can watch its alerts for a week before you let
+anything act on them.
 
-- **Three tiers.** Verify, deter and alarm, each one an event your automations
-  can act on.
-- **Four house modes, and night.** Family, guest, service and vacant, worked
-  out from presence (yours and your guests'), a calendar or sensors, and lock
-  codes. Night, from your alarm panel, a bedtime sensor or the clock, turns a
-  busy house into a watched one. The same open door means something different
-  in each.
-- **Plain Home Assistant state and events.** Sensors for the score, tier,
-  incident and house mode, and an event for every alert.
+## What it does, in short
 
-## Requirements
+- **Three alert levels.** *Verify* means "have a look". *Deter* means
+  "something's not right, scare them off" (lights on, say). *Alarm* means "this
+  looks like a break-in".
+- **It knows who's home.** The house is *family*, *guest*, *service* (cleaners,
+  a dog walker) or *vacant*, worked out from phones, a calendar, sensors and
+  door codes. On top of that, *night* means everyone is in bed. The same open
+  door means something different in each.
+- **It builds up slowly, and calms down slowly.** A single odd event stays
+  small. Several together climb quickly. Once an alert level is reached, it
+  stays there for 30 minutes after things go quiet, then steps down one level
+  at a time.
+- **Repeats don't pile up.** The same sensor going off again and again counts
+  for less each time, so a jumpy motion sensor or a pet walking from room to
+  room can't set off the alarm on its own.
+- **Break glass: a door opened with a key.** If a lock is opened by hand and
+  nobody inside was up and about just before, SIEM treats it as someone using
+  a key from outside. That jumps straight to *alarm* when the house is empty or
+  it's night, and to *deter* when the family is home and awake. It doesn't
+  count when someone just got home, or in guest and service mode.
+- **It notices when sensors go quiet.** A sensor offline for a few minutes (a
+  battery swap, an update) doesn't matter. One offline for more than half an
+  hour while nobody's home counts a little. A whole hub going offline at once
+  (say, a Zigbee stick) counts a lot when nobody's home or everyone's asleep,
+  because everything on it has gone blind.
+- **It remembers visits for a week.** Someone trying the gate on Monday and the
+  shed on Tuesday makes a door on Wednesday count for more. Casing a house
+  over several days looks different from a one-off.
 
-- Door, window or motion sensors, assigned to areas.
-- A device tracker for everyone who lives there, so SIEM knows when someone is
-  home. Residents are person entities; anyone without a Home Assistant login
-  can be an extra tracker, such as their phone seen by your router.
+## What you need
+
+- Door, window or motion sensors, assigned to areas (rooms) in Home Assistant.
+- Something that knows when each person who lives there is home, usually
+  their phone. That can be the Home Assistant app, or your router seeing their
+  phone on the Wi-Fi.
 - Automations that do something with SIEM's alerts. The
-  [blueprints and packages](#blueprints) are a starting point.
+  [ready-made blueprints](#blueprints) are an easy start.
 
 ## Nice to haves
 
@@ -51,13 +74,13 @@ Each of these adds something. None of them is required.
 
 | Add | What you get |
 | --- | --- |
-| An alarm panel, such as [Alarmo](https://github.com/nielsfaber/alarmo) | Add `binary_sensor.siem_alarm_trigger` to it and SIEM's alarm tier sets off your alarm. Pick it in setup and arming it night tells SIEM everyone's in bed; SIEM only reads it. |
-| [Lock Code Manager](https://github.com/raman325/lock_code_manager) (LCM) | Codes and hand unlocks from any lock LCM supports, with the code's name on the incident, and an alert when a code LCM has switched off still opens the lock. Z-Wave JS locks report codes and hand unlocks without it. |
-| A calendar, such as [Local Calendar](https://www.home-assistant.io/integrations/local_calendar/) | `Guest:` and `Service:` on event names set the house mode. |
+| An alarm panel, such as [Alarmo](https://github.com/nielsfaber/alarmo) | Add `binary_sensor.siem_alarm_trigger` to it and SIEM's alarm level sets off your alarm. Arming it for the night also tells SIEM everyone's in bed. SIEM only reads the panel, never changes it. |
+| [Lock Code Manager](https://github.com/raman325/lock_code_manager) (LCM) | SIEM knows which code opened a lock and shows its name, and warns you if a code you switched off still works. Z-Wave JS locks report codes without it. |
+| A calendar, such as [Local Calendar](https://www.home-assistant.io/integrations/local_calendar/) | Events named `Guest: ...` or `Service: ...` set the house mode. |
 | A [Workday](https://www.home-assistant.io/integrations/workday/) sensor, a schedule or a helper | Guest or service mode while it's on, such as on the cleaners' day. |
-| An [AI task](https://www.home-assistant.io/integrations/ai_task/) entity | A daily digest written in plain English instead of raw counts. OpenAI, Anthropic, Google and Ollama all provide one. |
-| Cameras | A snapshot from the room's cameras with each alert, whenever one can be saved. |
-| Wi-Fi motion sensors | Someone at a door that never opened. These are CSI (channel state information) sensors: an ESP32 running [ESP-CSI](https://github.com/espressif/esp-csi) or [ESPectre](https://github.com/francescopace/espectre) senses motion from changes in the Wi-Fi signal. |
+| An [AI task](https://www.home-assistant.io/integrations/ai_task/) entity | A daily summary written in plain English instead of raw counts. OpenAI, Anthropic, Google and Ollama all provide one. |
+| Cameras | A snapshot from the room with each alert. |
+| Wi-Fi motion sensors | Notice someone standing at a door that never opened. These are small ESP32 boards running [ESP-CSI](https://github.com/espressif/esp-csi) or [ESPectre](https://github.com/francescopace/espectre) that sense movement from changes in the Wi-Fi signal. |
 
 ## Install
 
@@ -69,46 +92,40 @@ Each of these adds something. None of them is required.
 
 ## Setup
 
-The setup flow walks through:
+Setup asks about:
 
 - **Rooms.** Pick the areas to protect.
-- **Each room.** Pre-filled from your entities' and devices' areas. Check it
-  and add anything it missed. Tick *Outdoors* for a yard, porch or driveway
-  (rooms named like one start ticked): anything there only means someone is
-  outside.
-- **Whole house.** Residents, extra trackers, guests' device trackers, the
-  water and power sensors, locks, Lock Code Manager event entities, whether
-  anyone leaves the house through the garage door, the calendar and guest and
-  service sensors, the alarm panel, bedtime sensor and night window that
-  decide when it's night, and Wi-Fi motion sensors with the door each one
-  watches.
-- **Digest.** The AI task and the digest times.
+- **Each room.** Filled in from what Home Assistant already knows about that
+  area. Check it and add anything it missed. Tick *Outdoors* for a yard, porch
+  or driveway: activity there only means someone is outside.
+- **The whole house.** Who lives there and their phones, guests' phones, door
+  locks, water and power sensors, the calendar, your alarm panel, and what
+  "night" means in your house.
+- **The daily summary.** Which AI task to use, and when to send it.
 
 You can change any of it later from the integration's **Configure** menu.
-[Sensors, settings and scores](docs/sensors.md) explains what each setting is
-for and why it sits where it does.
+[Sensors, settings and scores](docs/sensors.md) explains each setting.
 
-Two things live outside the flow:
+Two things live outside setup:
 
-- **Guest and service events.** On the calendar you picked, an event whose
-  title starts with `Guest:` puts the house in guest mode, and `Service:` in
-  service mode. A guest or service sensor that is on does the same, and
-  either the calendar or a sensor is enough. Guest mode ends two hours after
-  the event or the sensor, or later if the house hasn't been quiet for an
-  hour by then. Service mode ends with the event or the sensor.
-- **The alarm trigger.** To have SIEM set off your alarm, add
-  `binary_sensor.siem_alarm_trigger` to your panel as an always-on sensor (in
-  Alarmo, type *other*). It turns on once an incident has stayed at the alarm
-  tier for a minute, which gives a phone that reports home a little late the
-  time to call it off, and off when the incident drops below alarm.
+- **Guests and service visits.** On the calendar you picked, an event whose
+  name starts with `Guest:` puts the house in guest mode, and `Service:` in
+  service mode. A guest or service sensor that is on does the same. Guest mode
+  ends two hours after the event, or later if the house hasn't been quiet for
+  an hour by then. Service mode ends with the event. Someone you let in with a
+  door code keeps guest mode on until they leave.
+- **Setting off your alarm.** Add `binary_sensor.siem_alarm_trigger` to your
+  alarm panel as an always-on sensor (in Alarmo, type *other*). It turns on
+  after an incident has stayed at alarm for a minute. That minute gives a
+  phone that's slow to say you're home the time to call it off.
 
 ## Blueprints
 
-SIEM fires events; these turn them into notifications and lights. Import one,
-pick your phones or lights, and save. [Blueprints](docs/blueprints.md) has
-every input, and what Mattermost needs for its buttons to work. Prefer plain
-YAML you keep under source control? The same four are in
-[`packages/`](packages).
+SIEM only reports; these blueprints turn its reports into phone alerts and
+lights. Import one, pick your phones or lights, and save.
+[Blueprints](docs/blueprints.md) has every option, and what Mattermost needs
+for its buttons to work. Prefer plain YAML you keep under source control? The
+same four are in [`packages/`](packages).
 
 | Blueprint | What it does | Import |
 | --- | --- | --- |
@@ -117,38 +134,54 @@ YAML you keep under source control? The same four are in
 | SIEM deterrence | Lights the room at deter and the house at alarm, plus a siren or anything else you add | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/create-link/?redirect=blueprint_import&blueprint_url=https%3A%2F%2Fgithub.com%2Fzacs%2Fha-siem%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fsiem%2Fdeterrence.yaml) |
 | SIEM alerts to Mattermost | Posts alerts, with the timeline and snapshot, to a channel with label buttons | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/create-link/?redirect=blueprint_import&blueprint_url=https%3A%2F%2Fgithub.com%2Fzacs%2Fha-siem%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fsiem%2Fmattermost.yaml) |
 
-**Answering an alert.** Each alert's buttons (*False alarm*, *That's me*,
-*Real*, *Guest*) label the incident that alert is about, however many alerts
-came since. Once it's labelled, the notification changes to say who answered
-and how, so you know which ones are dealt with. SIEM learns from the label,
-and the escalation blueprint stops.
+**Answering an alert is optional.** Each alert has buttons (*False alarm*,
+*That's me*, *Real*, *Guest*). Tapping one marks that incident, and the
+notification changes to show who answered. SIEM learns a little from your
+answer, and the escalation blueprint stops. If you never tap anything, that's
+fine: SIEM works the same, and alerts calm down on their own.
 
 ## Alerts and events
 
-SIEM keeps its state in entities and announces everything else as two events:
+SIEM shows what it thinks in a few entities (listed below), and announces
+everything else as two events:
 
-- `siem_notification` for every alert: verify, deter, alarm, break glass (a
-  door opened with a key), sensor outages, house mode changes and the digest,
-  with a title, a plain-text message and the incident.
-- `siem_incident` when an incident opens, changes tier, closes or is
-  labelled.
+- `siem_notification` for every message: verify, deter, alarm, break glass
+  (a door opened with a key), sensor outages, changes to who's home, and the
+  daily summary. Each has a title and a plain-text message.
+- `siem_incident` when an incident opens, changes level, closes or is
+  answered.
 
 [Events](docs/events.md) lists every field, with an example automation.
-Lights, speakers or anything else your automations change in response never
-count against you: SIEM sees that Home Assistant did it.
+Lights, speakers or anything else your automations switch on in response
+never count against you: SIEM sees that Home Assistant did it.
+
+**Upgrading from 0.0.6?** Long sensor outages now have their own *Sensor
+outages* alert. If you picked the phone blueprint's *Alerts* yourself, add it,
+or you'll stop hearing about them.
 
 ## How scoring works
 
-Every sensor event that physically happened adds points, which halve every 15
-minutes. The sum is the score: verify from 20, deter from 50, alarm from 80.
-The points depend on the house mode and on whether it's night, so a door
-opening scores 40 in an empty house and nothing while the family is home and
-awake, but counts again once they're in bed. Some events count more after
-others (a door, then motion inside), and anything Home Assistant did itself
-counts for nothing. SIEM runs on its own: incidents fade back to normal by
-themselves, slowly, and a chatty sensor is turned down without anyone
-labelling anything. Labels are there if you want them, and nudge the weights
-of the sensors that drove an incident up or down.
+Think of it as a bucket of points that slowly drains.
+
+- **Things that happen add points.** A door opening while nobody's home adds
+  40. The same door while the family is home and awake adds nothing, but
+  counts again once everyone's in bed.
+- **Points drain away.** They halve every 15 minutes, so one odd event fades
+  out on its own.
+- **The total sets the level.** 20 points is *verify*, 50 is *deter*, 80 is
+  *alarm*.
+- **Some things count more together.** A door, then someone moving inside,
+  scores more than either alone.
+- **Some things never count.** Anything Home Assistant did itself, such as an
+  automation turning on a light or moving the blinds.
+- **The same sensor again counts for less.** Half the second time, a quarter
+  the third, and so on. A sensor that keeps going off with nobody there is
+  also turned down automatically, and recovers over a few weeks.
+- **Levels hold, then step down.** Once an alert reaches a level, it stays
+  there for 30 minutes after things go quiet, then drops one level at a time.
+  Someone arriving home brings it down at once.
+
+The detail is in:
 
 - [How scoring works](docs/scoring.md): the rules and their points, chains,
   suppressors, house modes and night, in detail.
@@ -160,21 +193,23 @@ of the sensors that drove an incident up or down.
 ## Known limits
 
 - **Everyone who lives there needs a tracker.** If someone at home has none,
-  the house reads vacant once the tracked people leave, and their footsteps
-  are an intruder's. Add their phone as an extra tracker (a router or Wi-Fi
-  integration works without the Home Assistant app), or set the mode by hand.
-- **At night, the order of events is a judgment call.** Someone sneaking out
-  reads as one of you going out, and so does a burglar who opens a door a
-  minute after one of you walked down the hall, for up to half an hour:
-  whatever keeps happening after that counts, and so does one of you still
-  out in the yard by then. The other way round, one of you
-  heading out without passing a sensor reads as someone coming in, so put a
-  motion sensor on the way to each outside door. An armed-night alarm panel
-  is still the backstop.
-- **Late phones.** If your phone reports home after you're already inside, you
-  get the alerts your arrival set off. The arrival cancels them, and the alarm
-  trigger waits a minute for it, but a phone that's minutes late can still set
-  off the panel. A larger home zone, or a Wi-Fi tracker too, helps.
+  SIEM thinks the house is empty once everyone else leaves, and their
+  footsteps look like an intruder's. Add their phone as an extra tracker (your
+  router can do this without the Home Assistant app), or set the mode by hand.
+- **At night, SIEM has to guess who opened a door.** If one of you just walked
+  down the hall, a door opening right after looks like you going out, for up
+  to half an hour. Anything that keeps happening after that counts again. And
+  if you go out without passing a motion sensor, it looks like someone coming
+  in, so put one on the way to each outside door. An alarm panel armed for the
+  night is still the backstop.
+- **Most locks can't tell a key from the inside knob.** SIEM guesses: a hand
+  unlock with nobody up and about inside just before is treated as a key from
+  outside.
+- **Late phones.** If your phone says you're home only after you're already
+  inside, you get the alerts your arrival set off. Your phone arriving cancels
+  them, and the alarm trigger waits a minute for it, but a phone that's several
+  minutes late can still set off the alarm. A bigger home zone, or a Wi-Fi
+  tracker as well, helps.
 - **Changes made outside Home Assistant** (a Hue or Lutron schedule, the
   vendor's app, Matter from another controller) leave no trace in Home
   Assistant and look like a hand on the switch. Make schedules in Home
@@ -196,9 +231,9 @@ of the sensors that drove an incident up or down.
 | `sensor.siem_house_mode` | Who is home: `vacant`, `guest`, `service` or `family` |
 | `select.siem_house_mode_override` | Force a mode, or `auto` |
 | `sensor.siem_recommended_alarm_mode` | `armed_away`, `armed_night`, `armed_home` or `disarmed` |
-| `binary_sensor.siem_night` | On at night: with the family home, from your bedtime sensor or panel (the night window standing in); with only guests home, inside the night window, which your bedtime sensor or panel saying bed can only start sooner; with nobody home, inside the night window. See [Night](docs/scoring.md#night) |
-| `binary_sensor.siem_alarm_trigger` | On once an incident's score has held the alarm tier for a minute, until the score drops below it |
-| `select.siem_label_last_incident` | Label the open or most recent incident; a notification's buttons label their own |
+| `binary_sensor.siem_night` | On when SIEM treats it as night: from your bedtime sensor or alarm panel when the family is home, otherwise from the night window. See [Night](docs/scoring.md#night) |
+| `binary_sensor.siem_alarm_trigger` | On once an incident's score has stayed at alarm for a minute, until the score drops below it |
+| `select.siem_label_last_incident` | Answer the open or most recent incident (optional) |
 | `event.siem_incident` | `opened`, `tier_changed`, `closed` and `labelled`, for automations built in the UI |
 
 Actions: `siem.label_incident`, `siem.run_digest` (which can also try another
