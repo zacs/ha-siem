@@ -397,3 +397,13 @@ def test_reason_for_service_at_night():
     assert machine.reason(0) == "a service sensor is on"
     machine.set_night_window(True)
     assert machine.reason(0) == "nobody works in the house at night"
+
+
+def test_when_the_house_emptied_is_the_end_of_the_later_linger():
+    machine = HouseModeMachine(0)
+    assert machine.emptied_at(50_000) == 0.0, "nobody ever seen: empty all along"
+    machine.restore({"last_home_seen": 1000, "last_guest_seen": 1500})
+    assert machine.emptied_at(50_000) == 1500 + GUEST_LINGER_S
+    machine.restore({"last_home_seen": 3000})
+    assert machine.emptied_at(50_000) == 3000 + FAMILY_LINGER_S
+    assert machine.emptied_at(3100) == 3100, "never later than now"

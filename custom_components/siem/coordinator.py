@@ -208,6 +208,7 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.offline = OfflineTracker(c.OFFLINE_GRACE_S, c.OFFLINE_RESCORE_S, c.OFFLINE_BREAK_GLASS_S)
         self.offline.restore(store.offline)
         self._empty_since: float | None = store.empty_since
+        self._starting = True
         self.missing: dict[str, str] = {}
         self._missing_checked = -1e12
         self._cooldown: dict[tuple[str, str], float] = {}
@@ -434,7 +435,18 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._note_inside(now)
         self.house_mode = self.modes.mode(now)
         self.night = self.modes.night(now)
-        empty_since = (self._empty_since if self._empty_since is not None else now) if self.house_mode == MODE_VACANT else None
+        if self.house_mode != MODE_VACANT:
+            empty_since = None
+        elif self._empty_since is not None:
+            empty_since = self._empty_since
+        elif self._starting:
+            # Vacant at start with no time stored: it emptied while Home Assistant was down, or before SIEM kept the
+            # time. Taking the start would leave out every sensor already dead at boot, whose outage began a little
+            # earlier, as Home Assistant loaded it.
+            empty_since = self.modes.emptied_at(now)
+        else:
+            empty_since = now
+        self._starting = False
         if empty_since != self._empty_since:
             self._empty_since = self.store.empty_since = empty_since
             self.store.async_schedule_save()

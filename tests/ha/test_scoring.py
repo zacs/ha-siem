@@ -5,6 +5,7 @@ from __future__ import annotations
 from homeassistant.core import Context
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.util import dt as dt_util
 import pytest
 
 from custom_components.siem.const import DOMAIN
@@ -361,6 +362,39 @@ async def test_an_offline_weight_raised_before_its_ceiling_comes_back_down(hass,
     hass_storage["siem.storage"] = {"version": 1, "minor_version": 1, "key": "siem.storage", "data": {"weights": weights}}
     entry = await setup_siem(hass)
     assert entry.runtime_data.store.weights == {"sensor_offline": 1.0, "interior_occupied": 1.4641, "light_physical": 0.9}
+
+
+async def test_a_sensor_dead_at_boot_after_the_house_emptied_unseen_gets_a_break_glass(hass, hass_storage, freezer, siem_events):
+    """Everyone left while Home Assistant was down, so no emptying time was stored; the back door was dead at boot,
+    its placeholder written as Home Assistant loaded, before SIEM. The house emptied when Alice's linger ended, before
+    that, so the outage began in the empty house."""
+    now = dt_util.utcnow().timestamp()
+    hass_storage["siem.storage"] = {"version": 1, "minor_version": 1, "key": "siem.storage", "data": {"house_mode": {"last_home_seen": now - 3 * 3600}}}
+
+    def dead_at_boot(hass) -> None:
+        hass.states.async_set("binary_sensor.back_door", "unavailable", {"friendly_name": "Back Door"}, timestamp=now - 20)
+
+    entry = await setup_siem(hass, before=dead_at_boot)
+    assert entry.runtime_data.store.empty_since == now - 3 * 3600 + 30 * 60
+    await tick(hass, freezer, 3600)
+    glass = notifications(siem_events, "break_glass")
+    assert len(glass) == 1 and glass[0]["message"].startswith("Back Door unavailable for over an hour")
+
+
+async def test_a_stored_emptying_time_is_kept_over_the_guess(hass, hass_storage, freezer, siem_events):
+    """The house was empty before the restart, from a known time: that time stands, and a sensor that died before it,
+    while people were home, is a repair job, not a break glass."""
+    now = dt_util.utcnow().timestamp()
+    data = {"house_mode": {"last_home_seen": now - 3 * 3600}, "empty_since": now - 600, "offline": {"since": {"binary_sensor.back_door": now - 900}}}
+    hass_storage["siem.storage"] = {"version": 1, "minor_version": 1, "key": "siem.storage", "data": data}
+
+    def dead(hass) -> None:
+        hass.states.async_set("binary_sensor.back_door", "unavailable", {"friendly_name": "Back Door"}, timestamp=now - 20)
+
+    entry = await setup_siem(hass, before=dead)
+    assert entry.runtime_data.store.empty_since == now - 600
+    await tick(hass, freezer, 3600)
+    assert notifications(siem_events, "break_glass") == []
 
 
 async def test_removing_siem_removes_its_repair(hass, freezer):

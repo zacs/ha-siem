@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
@@ -107,9 +108,13 @@ def set_house_states(hass) -> None:
         hass.states.async_set(entity_id, state, attributes)
 
 
-async def setup_siem(hass, *, house: dict | None = None, responses: dict | None = None, options: dict | None = None, rooms: dict | None = None) -> MockConfigEntry:
-    """Create the house states and load SIEM on them in vacant mode."""
+async def setup_siem(
+    hass, *, house: dict | None = None, responses: dict | None = None, options: dict | None = None, rooms: dict | None = None, before: Callable[[Any], None] | None = None
+) -> MockConfigEntry:
+    """Create the house states, change them with ``before`` if given, and load SIEM on them in vacant mode."""
     set_house_states(hass)
+    if before is not None:
+        before(hass)
     data = {"rooms": rooms or ROOMS, "house": {**HOUSE, **(house or {})}, "responses": {**RESPONSES, **(responses or {})}}
     data["entities"] = build_entity_meta(hass, data)
     entry = MockConfigEntry(domain=DOMAIN, title="SIEM", data=data, options=options or {}, version=1, minor_version=2)
