@@ -370,13 +370,14 @@ class SiemOptionsFlow(SiemStepsMixin, config_entries.OptionsFlow):
         schema = vol.Schema(
             {
                 vol.Required("half_life_min"): _number(1, 240, 1, "min"),
+                vol.Required("tier_hold_min"): _number(0, 240, 1, "min"),
                 vol.Required("verify"): _number(1, 100, 1),
                 vol.Required("deter"): _number(1, 100, 1),
                 vol.Required("alarm"): _number(1, 100, 1),
                 **{vol.Required(chain.id): _number(1, 5, 0.1) for chain in DEFAULT_CHAINS},
             }
         )
-        defaults = {"half_life_min": settings.half_life_min, **settings.thresholds, **settings.chain_factors}
+        defaults = {"half_life_min": settings.half_life_min, "tier_hold_min": settings.tier_hold_min, **settings.thresholds, **settings.chain_factors}
         return self.async_show_form(step_id="engine", data_schema=self.add_suggested_values_to_schema(schema, defaults), errors=errors)
 
     async def async_step_weights(self, user_input: dict[str, Any] | None = None) -> FlowResult:

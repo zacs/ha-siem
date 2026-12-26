@@ -39,11 +39,13 @@ outside) count 1.5 times at night: someone at your back door at 3 a.m. is
 more unusual than at 3 p.m. Rules about the inside of the house don't get the
 multiplier, because someone inside an empty house is just as wrong at noon.
 
-Labels move the weight of each rule between 0.3 and 1.5: *false alarm*
-lowers every rule in the incident by 10%, *real* raises them. *That's me* and
-*guest* change nothing, because the sensors were right; it was presence
-detection that was late, and lowering the weights would blunt the next real
-break-in.
+Labels are optional. They move the weight of the one or two sensors that
+drove an incident, between 0.5 and 1.5: *false alarm* lowers them by 10%,
+*real* raises them. *That's me* and *guest* change nothing, because the
+sensors were right; it was presence detection that was late, and lowering the
+weights would blunt the next real break-in. With no labels at all, a sensor
+that keeps setting off incidents by itself is turned down a little, and every
+weight drifts back to 1.0 over the months; see [Labels](scoring.md#labels).
 
 ## Room settings
 
@@ -503,12 +505,18 @@ save its room again in **Configure**. The rest are read as things happen.
   Each reaches the house through a service call whose context the resulting
   state changes carry. Users only matter to SIEM for this one distinction.
 - **An entity coming back** after a restart or a reconnect, even if it comes
-  back on, and a sensor unavailable for less than two minutes. A sensor that
-  stays unavailable longer, or is newly unavailable when Home Assistant has
-  started, scores `sensor_offline`, 15 points in an empty house: below
-  verify, since one sensor dropping out is usually a battery. More going in
-  the same incident (a hub dying takes them a minute apart) add two thirds as
-  much again, once, which is a verify. A sensor that keeps dropping out counts
+  back on, and a sensor unavailable for less than half an hour: a battery
+  swap, a device re-paired or an integration updated doesn't matter. A sensor
+  that stays unavailable longer, or is newly unavailable when Home Assistant
+  has started and stays so, scores `sensor_offline`, 15 points in an empty
+  house: below verify, since one sensor dropping out is usually a battery.
+  More going in the same incident add two thirds as much again, once, which
+  is a verify. A whole hub going offline is different: most of the sensors
+  one integration provides (a Zigbee or Z-Wave stick, a bridge) unavailable
+  for five minutes is `hub_offline`, a deter in an empty house and a verify
+  at night with everyone asleep, because every sensor on it is blind. There
+  is no maintenance mode to remember: unplug a hub while you're home and
+  awake and it scores nothing. A sensor that keeps dropping out counts
   at most once an hour. If it went while the house was empty, and is still
   out an hour later, that's an `outage` alert, once per outage. One that
   went while people were home is a repair job, not a break-in: the digest

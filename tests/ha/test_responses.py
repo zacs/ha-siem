@@ -174,4 +174,4 @@ async def test_mobile_label_buttons(hass, freezer):
     hass.bus.async_fire("mobile_app_notification_action", {"action": f"SIEM_LABEL_REAL|{incident_id}"}, context=Context())
     await hass.async_block_till_done()
     assert entry.runtime_data.engine.current.labels == ["real"]
-    assert entry.runtime_data.store.weights == {"exterior_door_opened": 1.1}
+    assert entry.runtime_data.store.weights == {"binary_sensor.back_door": 1.1}

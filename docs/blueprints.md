@@ -45,8 +45,9 @@ have three notifications in front of you.
 What happens when you press one:
 
 1. SIEM records the label on that incident. *False alarm* lowers the weights
-   of the rules it scored by 10%, *Real* raises them by 10%; *That's me* and
-   *Guest* change no weights. ([Why](scoring.md#labels).)
+   of the one or two sensors that drove it by 10%, *Real* raises them by 10%;
+   *That's me* and *Guest* change no weights. ([Why](scoring.md#labels).)
+   Labelling is optional: SIEM doesn't need an answer to work.
 2. SIEM fires `siem_incident` with `kind: labelled`, the label, and who
    pressed it when it can tell: the person entity of the user the phone's app
    is logged in as, or the Mattermost user name.
@@ -215,7 +216,7 @@ happened.
 The webhook only answers requests from your local network. A request from
 the internet, through Nabu Casa or your own proxy, labels nothing, so a link
 that leaks out of a chat is no use to anyone outside. All a label can do is
-nudge rule weights by 10% (never below 0.3 or above 1.5), and the same label
+nudge sensor weights by 10% (never below 0.5 or above 1.5), and the same label
 on the same incident counts once; it can't arm, disarm or turn anything off.
 Treat the address like a password anyway: don't post it anywhere public. The
 address only changes if you remove the integration and add it again, which

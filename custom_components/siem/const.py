@@ -121,8 +121,12 @@ SIGNAL_INCIDENT_EVENT = f"{DOMAIN}_incident_event"
 SNAPSHOT_DIR = "siem"
 SNAPSHOT_KEEP = 200
 TICK_SECONDS = 30
-# A sensor must stay unavailable this long before it scores, so an integration reload or restart does not.
-OFFLINE_GRACE_S = 120
+# A sensor must stay unavailable this long before it scores: one that is back within half an hour (a battery swap, a
+# device re-paired, an integration reloaded or updated) doesn't matter.
+OFFLINE_GRACE_S = 1800
+# Most of a hub's sensors unavailable this long is the hub down, which counts: a log source gone silent. Long enough
+# for a restart or an integration reload, which takes every sensor of a hub down for a moment.
+HUB_GRACE_S = 300
 # An outage that began while the house was empty is told after this long, once per outage.
 OFFLINE_TELL_S = 3600
 # A sensor that keeps dropping out counts at most once this often.
@@ -175,5 +179,13 @@ NIGHT_FAMILY_OUTSIDE_S = 900
 NIGHT_EXPECTED_S = 600
 # Inside counts at night only this soon after an entry that counted: the intruder moving in.
 NIGHT_AFTER_ENTRY_S = 300
+# The doors and yard stay the household's at most this long after someone went out, came home or was let in, however
+# much keeps happening out there: suppression that the suppressed activity can renew forever is a way in.
+NIGHT_HOLD_MAX_S = 1800
+# Someone probing the house again within a day, or for the third time in a week, is casing it.
+VISIT_DAY_S = 86400
+VISIT_WEEK_S = 7 * 86400
+# Weights drift back towards 1.0, checked this often.
+HEAL_EVERY_S = 86400
 AI_TASK_TIMEOUT_S = 20
 SNAPSHOT_TIMEOUT_S = 10

@@ -101,7 +101,7 @@ def test_a_chain_needs_its_first_rule_to_come_first(engine):
     engine.add("interior_occupied", mode="vacant", now=0)
     engine.add("door_csi_motion", mode="vacant", now=200)
     again = engine.add("interior_occupied", mode="vacant", now=400)
-    assert again.multiplier == 1.0
+    assert again.multiplier == 0.5, "no chain: only the repeat's half"
 
 
 def test_open_with_reads_the_incident_a_rule_would_join(engine):
@@ -150,7 +150,7 @@ def test_an_arrival_takes_at_least_sixty(engine):
     assert engine.suppress("family_arrival", SUPPRESSOR_FAMILY_ARRIVAL, now=10, explain_s=600).points == -60
 
 
-def test_labels_adjust_weights_of_incident_rules(engine):
+def test_labels_adjust_weights_by_rule_when_no_sensor_is_named(engine):
     engine.add("exterior_door_opened", mode="vacant", now=0)
     engine.add("light_physical", mode="vacant", now=1)
     incident, changes = engine.label("false_alarm")
@@ -202,3 +202,82 @@ def test_incident_ids_are_never_all_digits(monkeypatch):
     drawn = iter(["56594040", "5659404a"])
     monkeypatch.setattr(incident_module.secrets, "token_hex", lambda _n: next(drawn))
     assert new_incident_id() == "5659404a"
+
+
+def test_a_tier_holds_half_an_hour_then_steps_down_one_at_a_time(engine):
+    """Nobody has to answer an incident, so it fades back by itself, but not in the eight minutes the score takes."""
+    engine.add("exterior_door_opened", mode="vacant", now=0, entity_id="binary_sensor.back")
+    engine.add("interior_occupied", mode="vacant", now=30, entity_id="binary_sensor.hall")
+    engine.evaluate(30)
+    assert engine.current.tier == "alarm"
+    assert engine.live_tier(10 * 60) == "deter", "the score itself is below alarm in about eight minutes"
+    steps, t = [], 60
+    while t < 2 * 3600:
+        steps += [(t, e.previous_tier, e.tier) for e in engine.evaluate(t) if e.kind == EVENT_TIER_CHANGED]
+        t += 60
+    # The score was last at alarm a little under eight minutes in: alarm until half an hour after that, then a tier
+    # every half hour.
+    assert [(p, n) for _, p, n in steps] == [("alarm", "deter"), ("deter", "verify"), ("verify", "none")]
+    assert 37 * 60 <= steps[0][0] <= 39 * 60
+    assert [b - a for (a, *_), (b, *_) in itertools.pairwise(steps)] == [30 * 60, 30 * 60]
+    # Held, it was still going on: a sign meanwhile joins it rather than opening another.
+    assert engine.current.id == "inc1"
+
+
+def test_a_tier_climbing_back_resets_its_hold(engine):
+    engine.add("exterior_door_opened", mode="vacant", now=0, entity_id="binary_sensor.back")
+    engine.evaluate(0)
+    engine.add("exterior_door_opened", mode="vacant", now=20 * 60, entity_id="binary_sensor.back")
+    engine.evaluate(20 * 60)
+    assert engine.current.tier == "verify"
+    t = 20 * 60
+    while engine.live_tier(t) == "verify":
+        assert engine.evaluate(t) == []
+        t += 60
+    below = t
+    while not engine.evaluate(t):
+        t += 60
+    assert t - below in (29 * 60, 30 * 60), "held from when the score was last at verify, not from the first time"
+    assert engine.current.tier == "none"
+
+
+def test_someone_arriving_brings_the_tier_down_at_once(engine):
+    engine.add("exterior_door_opened", mode="vacant", now=0, entity_id="binary_sensor.back")
+    engine.add("interior_occupied", mode="vacant", now=30, entity_id="binary_sensor.hall")
+    engine.evaluate(30)
+    engine.suppress("family_arrival", SUPPRESSOR_FAMILY_ARRIVAL, now=60, explain_s=600)
+    assert [e.tier for e in engine.evaluate(60)] == ["none"]
+
+
+def test_the_same_sensor_again_counts_for_less_each_time(engine):
+    """A chatty presence sensor is one sign repeated; a second door is new evidence."""
+    points = [engine.add("light_physical", mode="vacant", now=t * 300, entity_id="light.hall").points for t in range(5)]
+    assert points == [45, 22.5, 11.25, 5.625, 5.625]
+    other = engine.add("light_physical", mode="vacant", now=1600, entity_id="light.kitchen")
+    assert other.points == 45
+    engine.add("exterior_door_opened", mode="vacant", now=1700, entity_id="binary_sensor.back")
+    assert engine.add("exterior_door_opened", mode="vacant", now=1710, entity_id="binary_sensor.front").points == 40
+
+
+def test_motion_in_room_after_room_is_one_sign():
+    """A pet in three rooms, with motion sensors left at medium: a deter at most, not the alarm."""
+    engine = IncidentEngine(DEFAULT_RULES, EngineSettings(), {})
+    for i, room in enumerate(("bedroom", "hall", "kitchen")):
+        engine.add("interior_occupied", mode="vacant", now=i * 30, entity_id=f"binary_sensor.{room}_motion", points=30)
+    assert 50 <= engine.score(60) < 80
+
+
+def test_someone_outside_still_builds_up(engine):
+    """Someone hanging around the yard counts each ten minutes in full: building up slowly is what it's for."""
+    for k in range(6):
+        engine.add("exterior_occupied", mode="vacant", now=k * 600, entity_id="binary_sensor.yard_camera")
+    assert engine.score(5 * 600) >= 20
+
+
+def test_a_label_moves_the_sensors_that_drove_the_incident(engine):
+    engine.add("gate_opened", mode="vacant", now=0, entity_id="binary_sensor.gate")
+    engine.add("exterior_door_opened", mode="vacant", now=1, entity_id="binary_sensor.back")
+    engine.add("exterior_occupied", mode="vacant", now=2, entity_id="binary_sensor.yard")
+    _, changes = engine.label("false_alarm")
+    assert changes == {"binary_sensor.back": (1.0, 0.9), "binary_sensor.gate": (1.0, 0.9)}, "the top two, not the yard"
+    assert engine.current.as_dict()["sources"] == {"binary_sensor.gate": 30, "binary_sensor.back": 60, "binary_sensor.yard": 10}

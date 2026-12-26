@@ -62,14 +62,16 @@ in bed; with nobody home, it's inside the night window.
 | The app or Apple Home, from far away | Vacant | Nothing |
 | A light switched by its own app, such as a Hue schedule | Vacant | Verify; see below |
 | Z-Wave JS restarts | Vacant | Nothing |
-| The Z-Wave stick dies on vacation | Vacant | Verify after two minutes, an outage alert after an hour |
+| The Z-Wave stick dies on vacation | Vacant | Deter for the hub after five minutes, an outage alert after an hour |
+| The Zigbee stick dies at 2 a.m. while everyone sleeps | Family, night | Verify for the hub after five minutes |
+| A couple of sensors on a hub lose their batteries on vacation | Vacant | Verify after half an hour; not the hub |
 | A motion sensor's battery dies while you're home, then you leave | Family, then vacant | Nothing; the digest lists it as unavailable |
 | Home Assistant restarts on vacation with a sensor still dead | Vacant | Nothing more: the outage alert already went out |
 | A sensor you removed from Home Assistant is still in SIEM's settings | Vacant | Nothing; a repair lists it |
 | The fridge, the water heater, the ice maker, in an empty house | Vacant | Nothing |
 | An automation closes the blinds and the kitchen motion sensor sees them | Vacant | Nothing |
 | A Wi-Fi motion sensor at the door fires every ten minutes with nobody there | Vacant | Nothing |
-| A Zigbee stick dies and its sensors drop out a minute apart | Vacant | One verify; never the alarm |
+| Five sensors SIEM can't tell share a hub drop out a minute apart and stay out | Vacant | One verify half an hour on; never the alarm |
 | A window sensor drops out for three minutes every ten | Vacant | Nothing: one sensor is below verify, and counts at most once an hour |
 | The back door's sensor dies while SIEM is reloading | Vacant | An outage alert after an hour, as if it had died while watched |
 | Someone lingers in the backyard at 1 a.m. while you sleep | Family, night | Verify, again once the score has doubled, never past verify |
@@ -77,12 +79,13 @@ in bed; with nobody home, it's inside the night window.
 | Gate, back door, kitchen, at 3 a.m. | Family, night | Alarm; the trigger a minute later |
 | A window opens at 2:30 a.m. with nobody up, then motion in that room | Family, night | Deter, then alarm |
 | Letting the dog out at 2 a.m. | Family, night | Nothing |
+| Still out in the yard with the dog 30 minutes later | Family, night | The yard counts again: a verify at most, a deter if the back door then opens |
 | Ten minutes in the kitchen, then out the back door | Family, night | Nothing |
 | A kid up for water | Family, night | Nothing |
 | Your partner home at 1 a.m., their phone on time | Family, night | Nothing |
 | A teenager home at 11:45 p.m. with a code | Family, night | Verify for someone at the door in the dark, then nothing |
 | A teenager sneaking out | Family, night | Nothing; see below |
-| A burglar at the back door a minute after someone walked down the hall | Family, night | Nothing; see below |
+| A burglar at the back door a minute after someone walked down the hall | Family, night | Nothing for half an hour; see below |
 | The panel armed night at 11:30 p.m. | Family, then family, night | With the family home, night comes from the panel, not the clock |
 | Your own bedtime sensor and the panel, both picked | Family, night when either says bed | The clock only stands in for one that is unavailable |
 | Someone through the gate and at the back door at 3 a.m. while a house-sitter sleeps | Guest, night | Verify, deter, alarm: with only guests home, the night window is night |
@@ -91,6 +94,10 @@ in bed; with nobody home, it's inside the night window.
 | Someone at the side gate at 3 a.m. just as the house-sitter's phone rejoins the Wi-Fi | Guest, night | The score stands: the house-sitter was inside all along, so the phone explains nothing |
 | A window at 2:30 a.m. with the family asleep, as a phone rejoins the Wi-Fi | Family, night | Deter, and the score stands: a phone rejoining isn't someone coming home |
 | A window and then motion at 2:30 a.m., with guest mode forced and forgotten | Guest, night | Deter, then alarm: a forced guest mode still has its night |
+| A burglar comes in by day, then stands still | Vacant | Alarm, held for half an hour after the score drops; the trigger follows the score |
+| Motion in three rooms from a pet, sensors left at medium | Vacant | Deter at most: motion again counts half |
+| A presence sensor goes off by itself every few minutes | Vacant | Deter, each time counting for less; afterwards the sensor is turned down a little, and drifts back over months |
+| The side gate at 1 a.m. two nights running | Vacant | Verify, then a deter for coming back |
 
 The rows marked *see below* are the judgment calls described under
 [Known limits](../README.md#known-limits): a light switched outside Home

@@ -7,6 +7,22 @@ the [releases page](https://github.com/zacs/ha-siem/releases).
 
 ### Added
 
+- **A hub going offline is a signal.** When most of the sensors one
+  integration provides (a Zigbee or Z-Wave stick, a bridge, an MQTT broker; at
+  least four sensors) are unavailable for five minutes, `hub_offline` scores a
+  deter in an empty house and a verify at night with everyone asleep: every
+  sensor on it is blind, like a log source gone silent. Nothing while anyone
+  trusted is up and about, so there is no maintenance mode to remember.
+- **SIEM remembers visits for a week.** Someone probing the house (a gate, a
+  shed, a door, a lock) while it's empty or at night, again within a day or for
+  the third time in a week, adds `return_visit`, 20 points: a verify becomes a
+  deter.
+- **Chatty sensors are turned down by themselves.** An unlabelled incident that
+  never reached alarm, mostly one sensor going off three times or more, lowers
+  that sensor's weight by 5%. Every weight drifts back towards 1.0 over about a
+  month. Nobody has to label anything.
+- **Tier hold** in **Configure > Engine**: how long an incident stays at a tier
+  after its score was last there (30 minutes).
 - **A notification whenever who is home changes.** `siem_notification` with
   category `house_mode` fires each time the house mode changes (family,
   guest, service or vacant), saying from what to what and why: *Guest to
@@ -21,6 +37,29 @@ the [releases page](https://github.com/zacs/ha-siem/releases).
   one of SIEM's sensors keeps the whole chain in its trace.
 
 ### Changed
+
+- **An incident fades back slowly.** Its tier holds for 30 minutes after the
+  score was last at it, then steps down one tier at a time. A door and then
+  someone inside used to fall from alarm to deter in about eight minutes if
+  the intruder stood still. Someone arriving or let in still brings it down at
+  once, and the alarm trigger still follows the score, since the panel latches
+  by itself. A score hovering at a threshold no longer alerts again and again.
+- **The same sensor again counts for less.** Within an incident a sensor's
+  second sign counts half, then a quarter, then an eighth, so one chatty sensor
+  no longer piles up an alert from many small scores. Someone in a room goes by
+  the rule, so motion in three rooms from a pet is a deter at most. Someone
+  outside still builds up in full.
+- **Breaking: weights belong to sensors.** A label moves the one or two sensors
+  that drove the incident, not every rule in it, so one false alarm from a
+  bouncing contact no longer blunts every door. The floor rose from 0.3 to 0.5,
+  where a door then someone inside still reaches deter. Weights stored by rule
+  still apply, raised to the new floor, and drift back to 1.0.
+- **A single sensor offline counts after half an hour, not two minutes.** A
+  battery swap or an integration update doesn't matter.
+- **The doors and yard are the household's for half an hour at most at night.**
+  Their own signs out there no longer extend it forever, so an intruder can't
+  hide behind someone who went out to the yard. Someone still out there half an
+  hour later is counted again.
 
 - **Breaking: break glass means a door opened with a key.** It used to be a
   side message for a hand unlock in an empty house, a keypad lockout or a long

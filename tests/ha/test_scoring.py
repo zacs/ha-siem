@@ -134,9 +134,9 @@ async def test_outages_score_once_after_a_grace_period(hass, freezer, siem_event
     for entity_id in ("binary_sensor.back_door", "binary_sensor.kitchen_motion", "binary_sensor.fridge_door", "light.kitchen", "sensor.coffee_power"):
         hass.states.async_set(entity_id, "unavailable", {"friendly_name": hass.states.get(entity_id).name})
     await hass.async_block_till_done()
-    await tick(hass, freezer, 90)
-    assert scored(entry) == [], "a reload or restart must pass quietly"
-    await tick(hass, freezer, 60)
+    await tick(hass, freezer, 29 * 60)
+    assert scored(entry) == [], "back within half an hour, an outage doesn't matter"
+    await tick(hass, freezer, 2 * 60)
     # Three sensing entities, one contribution of 15 and two thirds again; the light and the plug are not sensors.
     assert scored(entry) == [("sensor_offline", 25.0, None)]
     assert entry.runtime_data.engine.current.contributions[0].detail.startswith("3 sensors unavailable: Back Door, Kitchen Motion, Fridge Door")
@@ -227,7 +227,7 @@ async def test_people_labels_leave_weights_alone(hass, freezer):
     await hass.services.async_call("siem", "label_incident", {"label": "guest"}, blocking=True)
     assert entry.runtime_data.store.weights == {}
     await hass.services.async_call("siem", "label_incident", {"label": "false_alarm"}, blocking=True)
-    assert entry.runtime_data.store.weights == {"exterior_door_opened": 0.9}
+    assert entry.runtime_data.store.weights == {"binary_sensor.back_door": 0.9}
     assert hass.states.get("select.siem_label_last_incident").state == "false_alarm"
 
 

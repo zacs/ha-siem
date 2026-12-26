@@ -77,6 +77,13 @@ DEFAULT_RULES: dict[str, Rule] = {
         # verify (see OFFLINE_MORE_SHARE), and an outage that began while the house was empty is
         # told after an hour.
         _rule("sensor_offline", TAG_TAMPER, (15, 0, 0, 0, 0), "A sensor went offline"),
+        # A whole hub going silent at once (a Zigbee or Z-Wave stick, a bridge): every sensor on it is blind, which is
+        # when nothing else can score. A deter in an empty house, a verify at night with people home; with anyone
+        # trusted up and about it is their maintenance, or a power cut they can see.
+        _rule("hub_offline", TAG_TAMPER, (50, 0, 0, 0, 30), "A hub went offline with all its sensors"),
+        # Someone back at the gate, the shed or a door within a day of the last time, or the third time in a week:
+        # casing the house. Enough to lift what would have been a verify to a deter.
+        _rule("return_visit", TAG_PERIMETER, (20, 0, 0, 0, 20), "Someone was back at the house after an earlier visit"),
     )
 }
 
@@ -132,7 +139,22 @@ DEFAULT_CHAINS: tuple[Chain, ...] = (
     Chain("gate_then_entry", frozenset({"gate_opened"}), frozenset({"exterior_door_opened", "door_csi_motion"}), 1.5),
     Chain("occupied_then_activity", frozenset({"interior_occupied"}), frozenset({"light_physical", "appliance_on", "interior_door_opened"}), 1.5),
     Chain("manual_unlock_then_any", frozenset({"manual_unlock"}), None, 2.0),
+    Chain("hub_offline_then_entry", frozenset({"hub_offline"}), frozenset({"exterior_door_opened", "door_csi_motion", "interior_occupied"}), 1.5),
 )
+# Signs of someone probing the outside of the house. An incident with one of them, in an empty house or at night, is a
+# visit SIEM remembers for a week; a visit soon after another one scores return_visit.
+PROBING: frozenset[str] = frozenset(
+    {"gate_opened", "outbuilding_opened", "door_csi_motion", "exterior_door_opened", "manual_unlock", "pin_not_allowed", "keypad_lockout"}
+)
+# The same sensor again in one incident counts for less each time: half, then a quarter, then an eighth. A chatty
+# presence sensor firing every five minutes is one sign repeated. Someone in a room goes by the rule rather than the
+# sensor: motion in three rooms from one pet is one sign too. A second door is new evidence, and counts in full. Break
+# glass sets its own points, and offline sensors already count once. Someone outside is the exception: it counts once
+# per ten minutes at most, and someone who stays out there is meant to build up, slowly, to a verify and no further.
+REPEAT_FACTOR = 0.5
+REPEAT_FLOOR = 0.125
+REPEAT_EXEMPT: frozenset[str] = frozenset({"manual_unlock", "sensor_offline", "hub_offline", "return_visit", "exterior_occupied"})
+REPEAT_BY_RULE: frozenset[str] = frozenset({"interior_occupied"})
 
 
 def chain_factor(chains: Iterable[Chain], previous: Iterable[str], rule_id: str) -> float:
@@ -152,6 +174,8 @@ class EngineSettings:
     join_window_s: float = 300.0
     close_after_s: float = 1800.0
     close_below: float = 5.0
+    # An incident holds a tier this long after its score was last at it, then steps down one tier at a time.
+    tier_hold_min: float = 30.0
     timeline_cap: int = 10
     publish_interval_s: float = 30.0
     publish_delta: float = 1.0
@@ -201,6 +225,8 @@ def validate_settings(config: Mapping[str, Any] | None) -> EngineSettings:
     config = config or {}
     if "half_life_min" in config:
         settings.half_life_min = _number(config["half_life_min"], "half_life_min") or settings.half_life_min
+    if "tier_hold_min" in config:
+        settings.tier_hold_min = _number(config["tier_hold_min"], "tier_hold_min")
     for tier in ("verify", "deter", "alarm"):
         if tier in config:
             settings.thresholds[tier] = _number(config[tier], tier)

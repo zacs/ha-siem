@@ -10,18 +10,35 @@ from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, REMOVED_RULES, RENAMED_MODES, RENAMED_RULES, RETIRED_OVERRIDES
 from .core.rules import HOUSE_MODES
-from .core.weights import ceiling
+from .core.weights import WEIGHT_FLOOR, ceiling
 
 STORAGE_KEY = f"{DOMAIN}.storage"
 STORAGE_VERSION = 1
 SAVE_DELAY = 5
 MAX_INCIDENTS = 200
 MAX_WEIGHT_CHANGES = 200
-KEYS = ("weights", "incidents", "weight_changes", "last_digest", "override", "override_since", "label_webhook", "house_mode", "announced_mode", "offline", "empty_since")
+KEYS = (
+    "weights", "weights_healed", "incidents", "weight_changes", "last_digest", "override", "override_since", "label_webhook", "house_mode",
+    "announced_mode", "offline", "empty_since", "visits",
+)
+# Visits (someone probing the house while it was empty or at night) are kept this long.
+VISIT_KEEP_S = 7 * 86400
 
 
 def _record(value: Any) -> dict[str, Any]:
     return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _stamp(value: Any) -> float | None:
+    return float(value) if _number(value) else None
+
+
+def _pair(value: Any) -> bool:
+    return isinstance(value, list) and len(value) == 2 and all(_number(v) for v in value)
 
 
 class SiemStore:
@@ -31,6 +48,10 @@ class SiemStore:
         """Bind to the storage file without loading it yet."""
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self.weights: dict[str, float] = {}
+        # When the weights last drifted back towards 1.0.
+        self.weights_healed: float | None = None
+        # When someone probed the house (a gate, a shed, a door, a lock) while it was empty or at night: (start, end).
+        self.visits: list[list[float]] = []
         self.incidents: list[dict[str, Any]] = []
         self.weight_changes: list[dict[str, Any]] = []
         self.last_digest: str | None = None
@@ -50,8 +71,11 @@ class SiemStore:
         """Load the file, tolerating a missing or partial one."""
         data = await self._store.async_load() or {}
         weights = (data.get("weights") or {}).items()
-        # A weight raised before its rule had a lower ceiling comes back down to it.
-        self.weights = {(rule := RENAMED_RULES.get(k, k)): min(float(v), ceiling(rule)) for k, v in weights if k not in REMOVED_RULES}
+        # A weight raised before its rule had a lower ceiling comes back down to it, and one lowered before the floor rose
+        # comes up to it.
+        self.weights = {(rule := RENAMED_RULES.get(k, k)): max(WEIGHT_FLOOR, min(float(v), ceiling(rule))) for k, v in weights if k not in REMOVED_RULES}
+        self.weights_healed = _stamp(data.get("weights_healed"))
+        self.visits = [[float(a), float(b)] for a, b in (v for v in data.get("visits") or [] if _pair(v))]
         self.incidents = list(data.get("incidents") or [])[-MAX_INCIDENTS:]
         self.weight_changes = list(data.get("weight_changes") or [])[-MAX_WEIGHT_CHANGES:]
         self.last_digest = data.get("last_digest")
@@ -64,8 +88,7 @@ class SiemStore:
         announced = RENAMED_MODES.get(data.get("announced_mode"), data.get("announced_mode"))
         self.announced_mode = announced if announced in HOUSE_MODES else None
         self.offline = _record(data.get("offline"))
-        empty_since = data.get("empty_since")
-        self.empty_since = float(empty_since) if isinstance(empty_since, (int, float)) and not isinstance(empty_since, bool) else None
+        self.empty_since = _stamp(data.get("empty_since"))
 
     def _data(self) -> dict[str, Any]:
         return {key: getattr(self, key) for key in KEYS}
@@ -88,6 +111,11 @@ class SiemStore:
         """Log what a label did to the weights, for the digest."""
         self.weight_changes += [{"at": at, "rule": r, "old": o, "new": n, "label": label, "incident_id": incident_id} for r, (o, n) in changes.items()]
         self.weight_changes = self.weight_changes[-MAX_WEIGHT_CHANGES:]
+        self.async_schedule_save()
+
+    def add_visit(self, started: float, ended: float) -> None:
+        """Remember a visit for a week."""
+        self.visits = [v for v in self.visits if ended - v[1] < VISIT_KEEP_S] + [[started, ended]]
         self.async_schedule_save()
 
     async def async_remove(self) -> None:

@@ -125,7 +125,9 @@
           "entry_then_occupied": "Chain: entry, then someone in a room",
           "gate_then_entry": "Chain: gate, then entry",
           "occupied_then_activity": "Chain: someone in a room, then a light, appliance or interior door",
-          "manual_unlock_then_any": "Chain: hand unlock, then anything"
+          "manual_unlock_then_any": "Chain: hand unlock, then anything",
+          "hub_offline_then_entry": "Chain: a hub offline, then an entry or someone in a room",
+          "tier_hold_min": "Tier hold (minutes): how long an incident stays at a tier before stepping down"
         }
       },
       "weights": {
