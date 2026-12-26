@@ -8,6 +8,10 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+# A hub is down when this share of its sensors is unavailable, and only a hub with this many sensors counts as one.
+HUB_DOWN_SHARE = 0.8
+HUB_MIN_SENSORS = 4
+
 
 class OfflineTracker:
     """Track each sensor's current outage, from when it went unavailable until it reports again.
@@ -25,6 +29,35 @@ class OfflineTracker:
         self._counted: set[str] = set()
         self._told: set[str] = set()
         self._last_counted: dict[str, float] = {}
+        # Hubs counted as down, until most of their sensors are back.
+        self.hubs: set[str] = set()
+
+    def hubs_down(self, groups: Mapping[str, Iterable[str]], now: float, grace_s: float) -> tuple[list[str], set[str]]:
+        """Return the hubs newly down, to count once, and the sensors on every hub that is down.
+
+        A hub is down when at least HUB_DOWN_SHARE of its sensors have been unavailable for ``grace_s``; it is back once
+        fewer than half are. Only hubs with HUB_MIN_SENSORS or more sensors count: a device with a sensor or two of its own
+        going offline is that device, not a hub.
+        """
+        new: list[str] = []
+        covered: set[str] = set()
+        for hub, sensors in groups.items():
+            members = set(sensors)
+            if len(members) < HUB_MIN_SENSORS:
+                self.hubs.discard(hub)
+                continue
+            out = {e for e in members if e in self.since and now - self.since[e] >= grace_s}
+            unavailable = {e for e in members if e in self.since}
+            if len(out) >= HUB_DOWN_SHARE * len(members):
+                if hub not in self.hubs:
+                    self.hubs.add(hub)
+                    new.append(hub)
+            elif len(unavailable) < len(members) / 2:
+                self.hubs.discard(hub)
+            if hub in self.hubs:
+                covered |= unavailable
+        self.hubs &= set(groups)
+        return new, covered
 
     def went_offline(self, entity_id: str, at: float) -> bool:
         """Start an outage at ``at`` unless one is already running; return True when it is new."""
@@ -67,7 +100,10 @@ class OfflineTracker:
 
     def as_dict(self) -> dict[str, Any]:
         """Return what a restart must not forget."""
-        return {"since": dict(self.since), "counted": sorted(self._counted), "told": sorted(self._told), "last_counted": dict(self._last_counted)}
+        return {
+            "since": dict(self.since), "counted": sorted(self._counted), "told": sorted(self._told), "last_counted": dict(self._last_counted),
+            "hubs": sorted(self.hubs),
+        }
 
     def restore(self, data: Mapping[str, Any] | None) -> None:
         """Pick up from :meth:`as_dict`, ignoring anything malformed."""
@@ -85,3 +121,4 @@ class OfflineTracker:
 
         self.since, self._last_counted = stamps("since"), stamps("last_counted")
         self._counted, self._told = names("counted") & set(self.since), names("told") & set(self.since)
+        self.hubs = names("hubs")

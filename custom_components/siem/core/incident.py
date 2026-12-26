@@ -8,9 +8,9 @@ from dataclasses import dataclass, field
 import secrets
 from typing import Any
 
-from .rules import EngineSettings, Rule, chain_factor
-from .scoring import TIER_NONE, Contribution, compute_score, contribution_value, tier_for, tier_rank, top_contributors
-from .weights import LABELS, apply_label
+from .rules import HABITUATION_HALF_LIFE_S, REPEAT_BY_RULE, REPEAT_EXEMPT, REPEAT_FACTOR, REPEAT_FLOOR, EngineSettings, Rule, chain_factor
+from .scoring import MIN_CONTRIBUTION, TIER_NONE, TIERS, Contribution, compute_score, contribution_value, tier_for, tier_rank, top_contributors
+from .weights import LABELS, apply_label, effective_weight, top_sources
 
 EVENT_OPENED = "opened"
 EVENT_TIER_CHANGED = "tier_changed"
@@ -51,10 +51,34 @@ class Incident:
     peak_tier: str = TIER_NONE
     low_since: float | None = None
     notified_score: float | None = None
+    # When the score was last at the incident's tier, or the tier last stepped down: it holds for the tier hold from then.
+    tier_at: float = 0.0
+    # A suppressor (someone arriving or let in) explained the incident: its tier follows the score down at once.
+    release: bool = False
 
     def rule_ids(self) -> list[str]:
         """Return the distinct positive rules in this incident, in order."""
         return list(dict.fromkeys(c.rule_id for c in self.contributions if c.points > 0))
+
+    def source_points(self) -> dict[str, float]:
+        """Return the points each sensor added, before decay and weights: which sensors drove the incident.
+
+        A sign with no one sensor behind it (several sensors offline at once) is keyed by its rule.
+        """
+        points: dict[str, float] = {}
+        for c in self.contributions:
+            if c.points > 0:
+                key = c.entity_id or c.rule_id
+                points[key] = round(points.get(key, 0.0) + c.points, 1)
+        return points
+
+    def source_counts(self) -> dict[str, int]:
+        """Return how many times each sensor added points."""
+        counts: dict[str, int] = {}
+        for c in self.contributions:
+            if c.points > 0 and c.entity_id:
+                counts[c.entity_id] = counts.get(c.entity_id, 0) + 1
+        return counts
 
     def entity_ids(self) -> list[str]:
         """Return the distinct entities that added points to this incident, in the order they first did."""
@@ -75,7 +99,10 @@ class Incident:
     def as_dict(self) -> dict[str, Any]:
         """Return a JSON-friendly summary for storage and the digest."""
         data = {k: getattr(self, k) for k in ("id", "started", "closed", "mode", "night", "room", "person", "tier", "peak_tier")}
-        data.update(labels=list(self.labels), timeline=list(self.timeline), rules=self.rule_ids(), entities=self.entity_ids(), peak_score=round(self.peak_score, 1))
+        data.update(
+            labels=list(self.labels), timeline=list(self.timeline), rules=self.rule_ids(), entities=self.entity_ids(), sources=self.source_points(),
+            peak_score=round(self.peak_score, 1),
+        )
         return data
 
 
@@ -109,6 +136,10 @@ class IncidentEngine:
         self.recent: deque[Incident] = deque(maxlen=20)
         self._pending: list[IncidentEvent] = []
         self._last_publish: tuple[float, float, str] | None = None
+        # How used SIEM is to each sensor going off: one for every time it did, halving every hour. Kept across incidents.
+        self._habituation: dict[str, tuple[float, float]] = {}
+        # Why the last add scored nothing, when it was the sensor going off again too soon.
+        self.skipped: str | None = None
 
     @property
     def last_incident(self) -> Incident | None:
@@ -140,7 +171,23 @@ class IncidentEngine:
 
     def _joinable(self, now: float) -> bool:
         current = self.current
-        return current is not None and (now - current.last_event <= self.settings.join_window_s or self.score(now) >= self.settings.close_below)
+        # An incident still holding a tier is still going on, however low its score has decayed.
+        return current is not None and (
+            now - current.last_event <= self.settings.join_window_s or self.score(now) >= self.settings.close_below or current.tier != TIER_NONE
+        )
+
+    def habituation(self, key: str, now: float) -> float:
+        """Return how many times ``key`` went off lately, each one halving in weight every hour."""
+        level, at = self._habituation.get(key, (0.0, now))
+        level *= 0.5 ** (max(now - at, 0.0) / HABITUATION_HALF_LIFE_S)
+        if level < 0.01:
+            self._habituation.pop(key, None)
+            return 0.0
+        return level
+
+    def live_tier(self, now: float) -> str:
+        """Return the tier the open incident's score is at now, without the hold."""
+        return tier_for(self.score(now), self.settings.thresholds) if self.current is not None else TIER_NONE
 
     def open_with(self, rule_ids: Iterable[str], now: float) -> bool:
         """Return True when the incident a rule scored ``now`` would join already has points from one of ``rule_ids``."""
@@ -191,9 +238,21 @@ class IncidentEngine:
         """
         if rule_id not in self.rules:
             raise ValueError(f"unknown rule {rule_id!r}")
+        self.skipped = None
         base = self.rules[rule_id].points_for(mode, night) if points is None else points
         if base <= 0:
             return None
+        # The same sensor going off again soon counts for less each time, across incidents: half after once, a quarter
+        # after twice, getting back to full as it stays quiet (the count halves every hour). A presence sensor that
+        # picks up the neighbours every five minutes fades to nothing instead of holding an incident open forever.
+        repeat = 1.0
+        if rule_id not in REPEAT_EXEMPT and entity_id:
+            level = self.habituation(entity_id, now)
+            self._habituation[entity_id] = (level + 1, now)
+            repeat = REPEAT_FACTOR**level
+            if base * repeat < MIN_CONTRIBUTION:
+                self.skipped = f"it went off {level:.0f} times or so in the last hours; SIEM is used to it"
+                return None
         incident = self._incident_for(now, mode, night, room, allow_open)
         if incident is None:
             return None
@@ -206,6 +265,12 @@ class IncidentEngine:
             if c.points > 0 and c.rule_id != rule_id and now - c.at <= self.settings.chain_window_s and c.at <= first_own
         ]
         factor = chain_factor(self._chains, previous, rule_id)
+        # A sign repeated in the same incident counts for less each time: one sensor going on and on is one sign.
+        # Someone in a room goes by the rule as well: motion in three rooms from one pet is one sign.
+        if rule_id in REPEAT_BY_RULE:
+            others = sum(1 for c in incident.contributions if c.points > 0 and c.rule_id == rule_id and c.entity_id != entity_id)
+            repeat *= max(REPEAT_FLOOR, REPEAT_FACTOR**others)
+        factor *= repeat
         contribution = Contribution(rule_id, base * factor, now, entity_id, room, detail, factor)
         self._append(incident, contribution, now)
         if incident.room is None and room:
@@ -222,12 +287,13 @@ class IncidentEngine:
         if incident is None:
             return None
         recent = sum(
-            contribution_value(c.points, self.weights.get(c.rule_id, 1.0), now - c.at, self.settings.half_life_min)
+            contribution_value(c.points, effective_weight(self.weights, c.rule_id, c.entity_id), now - c.at, self.settings.half_life_min)
             for c in incident.contributions
             if c.points > 0 and now - c.at <= explain_s
         )
         contribution = Contribution(rule_id, -max(abs(points), recent), now, None, None, detail)
         self._append(incident, contribution, now, extend=False)
+        incident.release = True
         if person:
             incident.person = person
         return contribution
@@ -253,13 +319,13 @@ class IncidentEngine:
             return events
         score = self.score(now)
         incident.peak_score = max(incident.peak_score, score)
-        tier = tier_for(score, self.settings.thresholds)
+        tier = self._held_tier(incident, tier_for(score, self.settings.thresholds), now)
         if tier != incident.tier:
             events.append(IncidentEvent(EVENT_TIER_CHANGED, incident, tier, incident.tier))
             incident.tier = tier
             if tier_rank(tier) > tier_rank(incident.peak_tier):
                 incident.peak_tier = tier
-        if score < self.settings.close_below:
+        if score < self.settings.close_below and tier == TIER_NONE:
             if incident.low_since is None:
                 incident.low_since = now
             elif now - incident.low_since >= self.settings.close_after_s:
@@ -270,15 +336,30 @@ class IncidentEngine:
             incident.low_since = None
         return events
 
+    def _held_tier(self, incident: Incident, live: str, now: float) -> str:
+        """Return the incident's tier: up with the score at once, down one tier per tier hold, or with the score once explained.
+
+        Nobody has to answer an incident, so it fades back by itself; but slowly, so an intruder who stands still, or a
+        sensor they put out of action, doesn't bring an alarm down in minutes.
+        """
+        if tier_rank(live) >= tier_rank(incident.tier) or incident.release:
+            incident.release = False
+            incident.tier_at = now
+            return live
+        if now - incident.tier_at < self.settings.tier_hold_min * 60:
+            return incident.tier
+        incident.tier_at = now
+        return TIERS[max(tier_rank(live), tier_rank(incident.tier) - 1)]
+
     def label(self, label: str, incident_id: str | None = None) -> tuple[Incident, dict[str, tuple[float, float]]]:
-        """Attach ``label`` to an incident and adjust the weights of its rules."""
+        """Attach ``label`` to an incident and adjust the weights of the sensors that drove it."""
         if label not in LABELS:
             raise ValueError(f"unknown label {label!r}")
         incident = self.find(incident_id)
         if incident is None:
             raise LookupError("no incident to label")
         incident.labels.append(label)
-        return incident, apply_label(self.weights, incident.rule_ids(), label)
+        return incident, apply_label(self.weights, top_sources(incident.source_points()), label)
 
     def should_publish(self, now: float, score: float, tier: str) -> bool:
         """Rate-limit state publishing: tier changes now, else 30 s and 1 point."""

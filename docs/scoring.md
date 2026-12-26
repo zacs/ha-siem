@@ -40,11 +40,34 @@ than two minutes.
 Each event adds `points × weight`, halving every 15 minutes. The score is the
 sum, capped at 100. Verify starts at 20, deter at 50 and alarm at 80. An
 incident opens with the first event that scores, collects every event within
-five minutes of the last one (or while its score is still above 5), and closes
-after 30 minutes below 5. The same entity scores the same rule at most once
+five minutes of the last one (or while its score is still above 5, or while
+it holds a tier), and closes once its tier is back to none and its score has
+been below 5 for 30 minutes. The same entity scores the same rule at most once
 every five minutes, so a door used to come in and to go out is one visit, and
 lights count once per room, because one switch can turn on a whole group of
 bulbs.
+
+Nobody has to answer an incident: SIEM runs on its own, and an incident fades
+back to normal by itself. But slowly. Its tier goes up with the score at once,
+and holds for 30 minutes after the score was last at it (**Tier hold** in
+**Configure**), then steps down one tier at a time, 30 minutes each. Without
+the hold, a door and then someone inside would fall from alarm to deter in
+about eight minutes if the intruder stood still. A resident or guest arriving,
+or someone let in, brings the tier down with the score at once. The alarm
+trigger follows the score, not the held tier: the panel latches by itself.
+
+The same sensor going off again soon counts for less each time: half after
+once, a quarter after twice, and so on, across incidents. Each time it went
+off counts half as much an hour later, so a sensor that has been quiet for a
+few hours counts in full again. A chatty presence sensor going off every five
+minutes (one that picks up the neighbours through a wall) is one sign
+repeated: in an empty house it makes one deter, peaking around 66, then fades
+to nothing while it keeps going, and the incident closes. Someone in a room
+also goes by the rule rather than the sensor, so motion in three rooms (one
+pet, with motion sensors not set to weak) is a deter at most. A second door, a light in
+another room or a drawer is new evidence and counts in full. Someone outside
+is the exception, since someone hanging around is meant to build up, slowly;
+so are break glass, outages and coming back, which count once anyway.
 
 ## Rules
 
@@ -70,7 +93,9 @@ trouble scores. At night it watches the house again; see below. Rules marked
 | `manual_unlock` | 80, 0, 0, 50, 80 | Break glass: a door unlocked with a key. Scores at least what it takes to reach alarm (vacant, night) or deter (family); see [Break glass](#break-glass) |
 | `pin_not_allowed` | 30, 30, 30, 20, 20 | A code Lock Code Manager has switched off still opens a lock |
 | `keypad_lockout` | 40, 40, 40, 30, 30 | A lock reports a keypad lockout after repeated bad codes; one wrong code does not count, and few locks send this |
-| `sensor_offline` | 15, 0, 0, 0, 0 | A door, window, motion or Wi-Fi motion sensor, or a lock, stays unavailable for two minutes, or is newly unavailable when Home Assistant starts. One sensor alone stays below verify; more in the same incident add two thirds as much again, once. The same sensor counts at most once an hour, and an outage already known before a restart isn't counted again. An entity removed from Home Assistant isn't offline: it's left out, and a repair lists it |
+| `sensor_offline` | 15, 0, 0, 0, 0 | A door, window, motion or Wi-Fi motion sensor, or a lock, stays unavailable for half an hour, or is newly unavailable when Home Assistant starts and stays so. One back sooner doesn't matter: a battery swap, a re-pair, an update. One sensor alone stays below verify; more in the same incident add two thirds as much again, once. The same sensor counts at most once an hour, and an outage already known before a restart isn't counted again. An entity removed from Home Assistant isn't offline: it's left out, and a repair lists it |
+| `hub_offline` | 50, 0, 0, 0, 30 | A hub goes offline: 80% or more of the sensors one integration provides (a Zigbee or Z-Wave stick, a bridge, an MQTT broker), at least four of them, unavailable for five minutes. Every sensor on it is blind, which is when nothing else can score: a log source gone silent. Its sensors don't count again one by one, and it counts once until most of them are back, restarts included |
+| `return_visit` | 20, 0, 0, 0, 20 | Someone probes the house (a gate, a shed, a door, the Wi-Fi motion at a door, a lock) within a day of an earlier visit, or for the third time in a week; see [Coming back](#coming-back) |
 
 ## Someone in a room
 
@@ -109,6 +134,9 @@ nothing, since a key or a picked lock from outside is reported the same way.
 The doors and the yard are then
 yours until fifteen minutes after your last sign out there. The same goes for
 ten minutes after a resident or guest arrives home or someone is let in.
+Never for more than 30 minutes from when someone went out, came home or was
+let in, however much keeps happening out there: what still happens after that
+counts, so an intruder can't hide behind someone who went out to the yard.
 Anything else that opens a door, window or gate counts in full. Inside
 (motion, lights, the fridge, water) counts only in the five minutes after an
 entry that counted: the intruder moving in. Hand unlocks, outages and power
@@ -133,7 +161,8 @@ Some rules mean more after others, within five minutes in the same incident:
 an entry (`exterior_door_opened` or `door_csi_motion`) then
 `interior_occupied` scores 1.5 times; `gate_opened` then an entry 1.5 times;
 `interior_occupied` then `light_physical`, `appliance_on` or
-`interior_door_opened` 1.5 times; and anything after `manual_unlock` twice.
+`interior_door_opened` 1.5 times; `hub_offline` then an entry or someone in a
+room 1.5 times; and anything after `manual_unlock` twice.
 The first rule has to come before the second first scored in the incident:
 someone already in a room when the door's Wi-Fi motion fires did not come in
 through that door.
@@ -148,6 +177,19 @@ once it holds something that says a person may be inside: an exterior door,
 someone in a room, a contact on something you open, a light at the switch, a
 key (break glass) or a disabled code. `door_csi_motion` likewise needs one of those,
 or a gate, a shed, someone seen outside or a keypad lockout.
+
+## Coming back
+
+Each visit on its own may stay a verify or less: a gate at 1 a.m., the shed
+the night after. Someone coming back is casing the house, which is what
+traditional security monitoring watches for over days, not minutes. SIEM
+remembers, for a week, every incident in an empty house or at night that
+had someone probing the house: a gate, a shed or storage box, an exterior
+door, the Wi-Fi motion at a door, a key, a disabled code or a keypad lockout.
+When one of those happens again within a day of a visit, or with two visits
+already that week, `return_visit` adds 20 points to the incident: enough to
+make what would have been a verify a deter. Someone merely seen outside
+doesn't make a visit, so the fox in the yard every night doesn't either.
 
 ## Suppressors
 
@@ -175,20 +217,36 @@ Lock Code Manager knows it, as the incident's person.
 
 ## Labels
 
-Label an incident from the buttons on its notifications, from
-`select.siem_label_last_incident`, or with the `siem.label_incident` action
-([all the ways](events.md#labelling)). *False alarm* lowers the weight of
-every rule in the incident by 10%, to no less than 0.3. *Real* raises them by
-10%, to no more than 1.5, except `sensor_offline`, which stays at 1.0 or
-below: one sensor dropping out never reaches verify, and in a real break-in
-it is a bystander to the signs that made it real. *That's me* and *Guest* are recorded and leave the
-weights alone: the sensors were right and presence detection was late, and
-lowering the weights would only blunt the next real break-in.
+Labelling is optional. SIEM is meant to run on its own; nobody has to answer
+anything, and the weights look after themselves (below). Label an incident
+from the buttons on its notifications, from `select.siem_label_last_incident`,
+or with the `siem.label_incident` action ([all the ways](events.md#labelling))
+if you want to.
+
+A weight belongs to a sensor, not a rule. *False alarm* lowers the weight of
+the one or two sensors that added the most points to the incident by 10%,
+to no less than 0.5; *Real* raises them by 10%, to no more than 1.5. The
+other sensors in it are bystanders and stay as they were, and so does every
+other sensor of the same kind. At the floor, a door and then someone inside
+still reach deter. `sensor_offline` stays at 1.0 or below whatever the
+labels: one sensor dropping out never reaches verify. *That's me* and *Guest*
+are recorded and leave the weights alone: the sensors were right and presence
+detection was late, and lowering the weights would only blunt the next real
+break-in.
+
+Without any labels, SIEM turns a chatty sensor down by itself. When an
+incident closes unlabelled without reaching alarm, and one sensor made half
+its points or more going off three times or more, that sensor's weight goes
+down by 5%. A door that opened once is left alone. Every weight, however it
+moved, drifts back towards 1.0, halving the distance every 30 days, so a
+sensor turned down last winter is trusted again once it has been quiet.
 
 An incident counts each label once. Pressing *False alarm* on two phones, or
 twice on one, lowers the weights once. The changes, and which incident and
-label made them, are kept (the last 200) and counted in the digest;
-`siem.reset_weights` puts every weight back to 1.0.
+label made them (`noise` for SIEM's own), are kept (the last 200) and counted
+in the digest; `siem.reset_weights` puts every weight back to 1.0. Weights
+from before 0.0.7, kept by rule, still apply as a second factor and drift
+back like the rest.
 
 ## House mode
 
@@ -299,7 +357,9 @@ of your own.
 ## Alerts
 
 Verify raises an alert once per incident, and again if the score doubles.
-Deter and alarm raise one every time the incident climbs to them. Break glass
+Deter and alarm raise one every time the incident climbs to them; since a tier
+holds for half an hour, a score hovering around a threshold doesn't alert
+again and again. Break glass
 raises one when someone opens a door with a key, as it escalates the incident;
 see [Break glass](#break-glass). A sensor unavailable for over an hour in an
 empty house raises an outage alert, once per outage.

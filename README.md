@@ -145,7 +145,10 @@ The points depend on the house mode and on whether it's night, so a door
 opening scores 40 in an empty house and nothing while the family is home and
 awake, but counts again once they're in bed. Some events count more after
 others (a door, then motion inside), and anything Home Assistant did itself
-counts for nothing. Labels nudge the weights of the rules involved up or down.
+counts for nothing. SIEM runs on its own: incidents fade back to normal by
+themselves, slowly, and a chatty sensor is turned down without anyone
+labelling anything. Labels are there if you want them, and nudge the weights
+of the sensors that drove an incident up or down.
 
 - [How scoring works](docs/scoring.md): the rules and their points, chains,
   suppressors, house modes and night, in detail.
@@ -162,7 +165,9 @@ counts for nothing. Labels nudge the weights of the rules involved up or down.
   integration works without the Home Assistant app), or set the mode by hand.
 - **At night, the order of events is a judgment call.** Someone sneaking out
   reads as one of you going out, and so does a burglar who opens a door a
-  minute after one of you walked down the hall. The other way round, one of you
+  minute after one of you walked down the hall, for up to half an hour:
+  whatever keeps happening after that counts, and so does one of you still
+  out in the yard by then. The other way round, one of you
   heading out without passing a sensor reads as someone coming in, so put a
   motion sensor on the way to each outside door. An armed-night alarm panel
   is still the backstop.
@@ -192,7 +197,7 @@ counts for nothing. Labels nudge the weights of the rules involved up or down.
 | `select.siem_house_mode_override` | Force a mode, or `auto` |
 | `sensor.siem_recommended_alarm_mode` | `armed_away`, `armed_night`, `armed_home` or `disarmed` |
 | `binary_sensor.siem_night` | On at night: with the family home, from your bedtime sensor or panel (the night window standing in); with only guests home, inside the night window, which your bedtime sensor or panel saying bed can only start sooner; with nobody home, inside the night window. See [Night](docs/scoring.md#night) |
-| `binary_sensor.siem_alarm_trigger` | On once an incident has held the alarm tier for a minute, until it drops |
+| `binary_sensor.siem_alarm_trigger` | On once an incident's score has held the alarm tier for a minute, until the score drops below it |
 | `select.siem_label_last_incident` | Label the open or most recent incident; a notification's buttons label their own |
 | `event.siem_incident` | `opened`, `tier_changed`, `closed` and `labelled`, for automations built in the UI |
 

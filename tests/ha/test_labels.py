@@ -43,13 +43,13 @@ async def test_a_chat_button_labels_its_own_incident(hass, freezer, hass_client,
     response = await client.post(f"/api/webhook/{hook}", json=body)
     assert response.status == 200
     assert await response.json() == {"ephemeral_text": f"Incident {first} labelled False alarm."}
-    assert entry.runtime_data.store.weights == {"exterior_door_opened": 0.9}
+    assert entry.runtime_data.store.weights == {"binary_sensor.back_door": 0.9}
     assert entry.runtime_data.engine.current.labels == []
     assert [(e["incident_id"], e["label"], e["by"]) for e in labelled] == [(first, "false_alarm", "zacs")]
     # Pressed again: nothing changes twice.
     response = await client.post(f"/api/webhook/{hook}", json=body)
     assert await response.json() == {"ephemeral_text": f"Incident {first} was already labelled False alarm."}
-    assert entry.runtime_data.store.weights == {"exterior_door_opened": 0.9}
+    assert entry.runtime_data.store.weights == {"binary_sensor.back_door": 0.9}
     assert len(labelled) == 1
     response = await client.post(f"/api/webhook/{hook}", json={"context": {"incident_id": "deadbeef", "label": "real"}})
     assert await response.json() == {"ephemeral_text": "SIEM no longer knows incident deadbeef."}

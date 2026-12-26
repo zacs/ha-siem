@@ -694,17 +694,17 @@ async def test_a_daytime_burglary_through_the_back(house, freezer):
 
 
 async def test_a_burglar_through_a_window_with_no_sensor(house, freezer):
-    """No contact to trip: bedroom motion (30), the hall (30), then the closet (40 x 1.5 after someone was in a
-    room). Medium motion sensors alone take three rooms to reach alarm."""
+    """No contact to trip: bedroom motion (30), the hall (15: motion again counts half, as a pet's would), then the
+    closet (40 x 1.5 after someone was in a room). Someone going through the house's things is what makes it an alarm."""
     home = await house()
     await home.vacation()
     freezer.move_to("2026-10-21 14:00:00-07:00")
     await home.pulse("binary_sensor.bedroom_motion")
     assert home.alerts == ["verify"]
     await home.pulse("binary_sensor.hall_motion")
-    assert home.alerts == ["verify", "deter"]
+    assert home.alerts == ["verify"]
     await home.pulse("binary_sensor.closet_door")
-    assert home.alerts == ["verify", "deter", "alarm"]
+    assert home.alerts == ["verify", "alarm"]
     await home.wait(60)
     assert home.trigger
 
@@ -1463,15 +1463,19 @@ async def test_a_zwave_restart(house, freezer):
 
 
 async def test_sensors_dropping_out_one_by_one_count_once(house, freezer):
-    """The Zigbee stick dies and its sensors drop out a minute apart. The first one alone stays below verify; the
-    others count two thirds as much again, once, not four times: a verify, never the alarm and the siren."""
+    """Sensors SIEM can't tell share a hub drop out a minute apart and stay out. Half an hour on, the first one alone
+    stays below verify; the others count two thirds as much again, once, not four times: a verify, never the alarm and
+    the siren."""
     home = await house()
     await home.vacation()
     for entity_id in ("binary_sensor.back_door", "binary_sensor.front_door", "binary_sensor.hall_motion", "binary_sensor.kitchen_presence", "binary_sensor.bedroom_motion"):
         await home.physical(entity_id, "unavailable")
         await home.wait(60)
     await home.wait(10 * 60)
-    assert home.rules().count("sensor_offline") == 2
+    assert home.rules() == [], "back within half an hour, it wouldn't have mattered"
+    await home.wait(25 * 60)
+    offline = [c.points for c in home.coordinator.engine.current.contributions if c.rule_id == "sensor_offline"]
+    assert round(sum(offline)) == 25
     assert home.alerts == ["verify"] and not home.trigger_seen
 
 
@@ -1490,8 +1494,8 @@ async def test_a_flaky_sensor_counts_once_an_hour(house, freezer):
 
 async def test_a_sensor_that_died_before_a_restart_is_still_reported(house, freezer):
     """On vacation, the back door's sensor dies while SIEM is reloading. It never goes from working to unavailable
-    while SIEM watches, but it's offline all the same: a couple of minutes on it counts, and after an hour of an
-    empty house it's an outage alert."""
+    while SIEM watches, but it's offline all the same: half an hour on it counts, and after an hour of an empty house
+    it's an outage alert."""
     home = await house()
     await home.vacation()
     hass = home.hass
@@ -1499,7 +1503,7 @@ async def test_a_sensor_that_died_before_a_restart_is_still_reported(house, free
     hass.states.async_set("binary_sensor.back_door", "unavailable", {"friendly_name": "Back Door", "device_class": "door"})
     assert await hass.config_entries.async_setup(home.entry.entry_id)
     await hass.async_block_till_done()
-    await home.wait(60)
+    await home.wait(29 * 60)
     assert home.rules() == []
     await home.wait(2 * 60)
     assert home.rules() == ["sensor_offline"]
@@ -1589,13 +1593,13 @@ async def test_a_guest_leaving_is_announced(house, freezer):
 
 
 async def test_a_long_outage_on_vacation(house, freezer):
-    """The Z-Wave stick dies on the second day away: one verify for all the sensors after two minutes, and one
-    outage alert an hour in."""
+    """Three sensors SIEM can't tell share a hub die on the second day away: one verify for all of them half an hour
+    on, and one outage alert an hour in."""
     home = await house()
     await home.vacation()
     for entity_id in ("binary_sensor.back_door", "binary_sensor.front_door", "binary_sensor.hall_motion"):
         await home.physical(entity_id, "unavailable")
-    await home.wait(150)
+    await home.wait(31 * 60)
     assert home.alerts == ["verify"]
     await home.wait(3 * 3600)
     assert home.alerts == ["verify", "outage"]
@@ -1726,7 +1730,7 @@ async def test_an_unreachable_device_of_a_running_integration_is_offline_first(h
     home = await house()
     await home.vacation()
     await _restart_with_back_door_restored(home, ConfigEntryState.LOADED)
-    await home.wait(3 * 60)
+    await home.wait(31 * 60)
     assert home.rules() == ["sensor_offline"] and not home.coordinator.missing
     await home.wait(3600)
     assert home.alerts == ["outage"]
@@ -1881,3 +1885,132 @@ async def test_why_someone_let_in_stopped_counting_goes_with_its_own_change(hous
     changes = notifications(home.events, "house_mode")[before:]
     assert [(n["previous_house_mode"], n["house_mode"]) for n in changes] == [("vacant", "guest"), ("guest", "vacant")]
     assert "let in" not in changes[-1]["message"]
+
+
+# --- The escalation review --------------------------------------------------------------------------------------------
+
+
+async def test_an_alarm_holds_after_the_burglar_goes_still(house, freezer):
+    """The burglar comes in by day and then stands still. The score drops below alarm in about eight minutes, which
+    lets the panel's trigger go (the panel latches by itself), but the incident stays an alarm for half an hour."""
+    home = await house()
+    await home.vacation()
+    freezer.move_to("2026-10-21 10:15:00-07:00")
+    await home.physical("binary_sensor.back_door")
+    await home.pulse("binary_sensor.kitchen_presence")
+    await home.wait(60)
+    assert home.trigger
+    await home.wait(15 * 60)
+    assert not home.trigger, "the trigger follows the score"
+    assert home.coordinator.tier == "alarm"
+    await home.wait(30 * 60)
+    assert home.coordinator.tier == "deter"
+
+
+async def test_a_hub_going_down_in_an_empty_house(house, freezer):
+    """The Zigbee stick is unplugged while everyone is away: every sensor on it goes at once. Five minutes on, that's
+    one hub down, a deter, not a pile of sensors offline; and none of them counts again on its own half an hour on."""
+    home = await house()
+    await home.vacation()
+    groups = home.coordinator._hub_groups()
+    assert len(groups) == 1
+    [sensors] = groups.values()
+    for entity_id in sensors:
+        await home.physical(entity_id, "unavailable")
+    await home.wait(60)
+    assert home.rules() == [], "a restart or a reload takes a hub down for a moment"
+    await home.wait(5 * 60)
+    assert home.rules() == ["hub_offline"] and home.alerts == ["deter"]
+    await home.wait(40 * 60)
+    assert home.rules() == ["hub_offline"]
+    assert home.coordinator.store.offline["hubs"] == list(groups)
+
+
+async def test_a_hub_going_down_at_night_with_everyone_asleep(house, freezer):
+    freezer.move_to("2026-10-21 02:00:00-07:00")
+    home = await house()
+    [sensors] = home.coordinator._hub_groups().values()
+    for entity_id in sensors:
+        await home.physical(entity_id, "unavailable")
+    await home.wait(6 * 60)
+    assert home.alerts == ["verify"]
+
+
+async def test_a_few_sensors_of_a_hub_dropping_out_is_not_the_hub(house, freezer):
+    """A battery or two dying is maintenance: below verify, however many sensors the hub has."""
+    home = await house()
+    await home.vacation()
+    for entity_id in ("binary_sensor.bedroom_window", "binary_sensor.garage_motion"):
+        await home.physical(entity_id, "unavailable")
+    await home.wait(10 * 60)
+    assert home.rules() == []
+    await home.wait(25 * 60)
+    assert "hub_offline" not in home.rules() and home.alerts == ["verify"]
+
+
+async def test_back_at_the_gate_the_next_night(house, freezer):
+    """1 a.m. on Monday, someone opens the side gate of the empty house, a verify; the incident fades. On Tuesday night
+    the gate opens again: on its own another verify, but it's someone coming back, which makes it a deter."""
+    home = await house()
+    await home.vacation()
+    freezer.move_to("2026-10-20 01:00:00-07:00")
+    await home.pulse("binary_sensor.side_gate")
+    assert home.alerts == ["verify"]
+    for _ in range(8):
+        await home.wait(1800)
+    assert home.coordinator.engine.current is None
+    freezer.move_to("2026-10-21 00:30:00-07:00")
+    await home.wait(30)
+    await home.pulse("binary_sensor.side_gate")
+    assert home.rules() == ["return_visit", "gate_opened"]
+    assert home.alerts == ["verify", "deter"]
+
+
+async def test_someone_out_in_the_yard_holds_the_doors_for_half_an_hour_at_most(house, freezer):
+    """2 a.m., you let the dog out. Your own signs out there keep the yard yours, but not forever: whatever keeps
+    happening out there half an hour on counts, so an intruder can't hide behind someone who went out."""
+    freezer.move_to("2026-10-21 02:00:00-07:00")
+    home = await house()
+    await home.pulse("binary_sensor.hall_motion", "binary_sensor.kitchen_presence")
+    await home.wait(40)
+    await home.pulse("binary_sensor.back_door")
+    for _ in range(5):
+        await home.wait(5 * 60)
+        await home.pulse("binary_sensor.backyard_motion")
+    assert home.rules() == []
+    for _ in range(3):
+        await home.wait(5 * 60)
+        await home.pulse("binary_sensor.backyard_motion")
+    assert "exterior_occupied" in home.rules()
+
+
+async def test_a_chatty_presence_sensor_is_turned_down_by_itself(house, freezer):
+    """Nobody labels anything. The kitchen's presence sensor goes off by itself every few minutes in an empty house:
+    after the first, each counts for less, and once the incident has faded the sensor is turned down a little."""
+    home = await house()
+    await home.vacation()
+    for _ in range(4):
+        await home.pulse("binary_sensor.kitchen_presence")
+        await home.wait(310)
+    assert home.alerts == ["deter"]
+    for _ in range(12):
+        await home.wait(1800)
+    assert home.coordinator.engine.current is None
+    assert home.coordinator.store.weights == {"binary_sensor.kitchen_presence": 0.95}
+    assert home.coordinator.store.weight_changes[-1]["label"] == "noise"
+    # And it drifts back by itself.
+    for _ in range(60):
+        await home.wait(86400)
+    assert home.coordinator.store.weights["binary_sensor.kitchen_presence"] > 0.98
+
+
+async def test_a_presence_sensor_that_sees_the_neighbours_all_evening(house, freezer):
+    """The kitchen's presence sensor picks up the neighbours' stairwell every five minutes for four hours in an empty
+    house. One deter, then SIEM is used to it: the incident fades and closes, and no other opens."""
+    home = await house()
+    await home.vacation()
+    for _ in range(48):
+        await home.pulse("binary_sensor.kitchen_presence")
+        await home.wait(305)
+    assert home.alerts == ["deter"]
+    assert home.coordinator.engine.current is None

@@ -20,7 +20,7 @@ def test_default_points_follow_the_design_table():
     assert DEFAULT_RULES["pin_not_allowed"].points == {"vacant": 30, "guest": 30, "service": 30, "family": 20, "night": 20}
     for removed in ("untrusted_user", "light_homekit", "person_interior_camera", "person_exterior_camera"):
         assert removed not in DEFAULT_RULES
-    assert len(DEFAULT_RULES) == 15
+    assert len(DEFAULT_RULES) == 17
 
 
 def test_only_locks_score_with_someone_trusted_home_and_awake():
@@ -107,7 +107,7 @@ def test_settings_validation():
     settings = validate_settings({"half_life_min": 10, "verify": 15, "manual_unlock_then_any": 3})
     assert settings.half_life_min == 10
     assert settings.thresholds["verify"] == 15
-    assert settings.chains()[-1].factor == 3
+    assert {c.id: c.factor for c in settings.chains()}["manual_unlock_then_any"] == 3
     assert EngineSettings().thresholds == {"verify": 20, "deter": 50, "alarm": 80}
     with pytest.raises(RuleConfigError, match="increase"):
         validate_settings({"verify": 90})

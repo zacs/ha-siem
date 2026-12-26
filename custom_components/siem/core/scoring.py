@@ -6,6 +6,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from .weights import effective_weight
+
 SCORE_CAP = 100.0
 MIN_CONTRIBUTION = 0.5
 TIER_NONE, TIER_VERIFY, TIER_DETER, TIER_ALARM = "none", "verify", "deter", "alarm"
@@ -54,7 +56,7 @@ def compute_score(
 ) -> float:
     """Return ``min(100, sum(points * weight * decay))`` floored at zero."""
     total = sum(
-        contribution_value(c.points, weights.get(c.rule_id, 1.0), now - c.at, half_life_min) for c in contributions
+        contribution_value(c.points, effective_weight(weights, c.rule_id, c.entity_id), now - c.at, half_life_min) for c in contributions
     )
     return max(0.0, min(SCORE_CAP, total))
 
@@ -80,7 +82,7 @@ def top_contributors(
     totals: dict[str, float] = {}
     entities: dict[str, list[str]] = {}
     for c in contributions:
-        value = contribution_value(c.points, weights.get(c.rule_id, 1.0), now - c.at, half_life_min)
+        value = contribution_value(c.points, effective_weight(weights, c.rule_id, c.entity_id), now - c.at, half_life_min)
         if value == 0:
             continue
         totals[c.rule_id] = totals.get(c.rule_id, 0.0) + value
