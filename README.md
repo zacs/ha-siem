@@ -127,8 +127,9 @@ and the escalation blueprint stops.
 
 SIEM keeps its state in entities and announces everything else as two events:
 
-- `siem_notification` for every alert: verify, deter, alarm, break glass and
-  the digest, with a title, a plain-text message and the incident.
+- `siem_notification` for every alert: verify, deter, alarm, break glass (a
+  door opened with a key), sensor outages, house mode changes and the digest,
+  with a title, a plain-text message and the incident.
 - `siem_incident` when an incident opens, changes tier, closes or is
   labelled.
 

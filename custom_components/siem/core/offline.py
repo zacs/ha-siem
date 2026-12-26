@@ -13,14 +13,14 @@ class OfflineTracker:
     """Track each sensor's current outage, from when it went unavailable until it reports again.
 
     An outage counts once, after ``grace_s`` (a reload or restart passes quietly), and the same sensor counts at most
-    once per ``rescore_s`` however often it drops out. After ``break_glass_s`` it is worth telling someone, once per
+    once per ``rescore_s`` however often it drops out. After ``tell_s`` it is worth telling someone, once per
     outage, but only if it went while the house was empty: a sensor that died while people were home is a repair job,
     which the digest lists, not a sign of someone breaking in.
     """
 
-    def __init__(self, grace_s: float, rescore_s: float, break_glass_s: float) -> None:
-        """Count outages after ``grace_s``, at most once per ``rescore_s``; tell after ``break_glass_s``."""
-        self.grace_s, self.rescore_s, self.break_glass_s = grace_s, rescore_s, break_glass_s
+    def __init__(self, grace_s: float, rescore_s: float, tell_s: float) -> None:
+        """Count outages after ``grace_s``, at most once per ``rescore_s``; tell after ``tell_s``."""
+        self.grace_s, self.rescore_s, self.tell_s = grace_s, rescore_s, tell_s
         self.since: dict[str, float] = {}
         self._counted: set[str] = set()
         self._told: set[str] = set()
@@ -57,7 +57,7 @@ class OfflineTracker:
     def stale(self, now: float, empty_since: float | None) -> list[str]:
         """Return the sensors to tell someone about now, once per outage; ``empty_since`` is when the house emptied."""
         empty_since = -1e12 if empty_since is None else empty_since
-        stale = [e for e, since in self.since.items() if e not in self._told and now - since >= self.break_glass_s and since >= empty_since]
+        stale = [e for e, since in self.since.items() if e not in self._told and now - since >= self.tell_s and since >= empty_since]
         self._told.update(stale)
         return stale
 

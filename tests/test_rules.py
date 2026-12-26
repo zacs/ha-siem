@@ -23,17 +23,23 @@ def test_default_points_follow_the_design_table():
     assert len(DEFAULT_RULES) == 15
 
 
-def test_only_lock_trouble_scores_with_someone_trusted_home():
+def test_only_locks_score_with_someone_trusted_home_and_awake():
     for mode in ("guest", "service", "family"):
         scoring = {r.id for r in DEFAULT_RULES.values() if r.points[mode] > 0}
-        assert scoring == {"pin_not_allowed", "keypad_lockout"}, mode
+        assert scoring == {"pin_not_allowed", "keypad_lockout"} | ({"manual_unlock"} if mode == "family" else set()), mode
 
 
-def test_night_watches_like_an_empty_house_but_never_locks_by_hand_or_outages():
+def test_a_key_is_break_glass_in_every_mode():
+    """At least alarm with nobody up, at least deter with the family awake; the coordinator tops it up. Guests and
+    service people are expected to have a key."""
+    assert DEFAULT_RULES["manual_unlock"].points == {"vacant": 80, "guest": 0, "service": 0, "family": 50, "night": 80}
+
+
+def test_night_watches_like_an_empty_house_but_never_outages():
     for rule in DEFAULT_RULES.values():
         if rule.tag in ("exterior", "interior") and rule.id != "load_residual":
             assert rule.points["night"] == rule.points["vacant"], rule.id
-    assert DEFAULT_RULES["manual_unlock"].points["night"] == DEFAULT_RULES["sensor_offline"].points["night"] == 0
+    assert DEFAULT_RULES["sensor_offline"].points["night"] == 0
     assert DEFAULT_RULES["load_residual"].points["night"] == 0
 
 
@@ -43,20 +49,22 @@ def test_per_mode_point_selection(mode, expected):
 
 
 def test_the_night_column_is_for_the_family_or_guests_in_bed():
+    offline = DEFAULT_RULES["sensor_offline"]
+    assert offline.points_for("family", night=True) == offline.points_for("guest", night=True) == 0
+    assert offline.points_for("vacant", night=True) == 15, "an empty house keeps its own column at night"
     unlock = DEFAULT_RULES["manual_unlock"]
-    assert unlock.points_for("family", night=True) == unlock.points_for("guest", night=True) == 0
-    assert unlock.points_for("vacant", night=True) == 60, "an empty house keeps its own column at night"
+    assert unlock.points_for("family") == 50 and unlock.points_for("family", night=True) == 80
     assert DEFAULT_RULES["interior_occupied"].points_for("family", night=True) == 50
 
 
 def test_night_multiplies_exterior_only():
     exterior = DEFAULT_RULES["exterior_door_opened"]
     interior = DEFAULT_RULES["interior_occupied"]
-    perimeter = DEFAULT_RULES["manual_unlock"]
+    perimeter = DEFAULT_RULES["keypad_lockout"]
     assert exterior.tag == TAG_EXTERIOR
     assert exterior.points_for("vacant", night=True) == 60
     assert interior.points_for("vacant", night=True) == 50
-    assert perimeter.points_for("vacant", night=True) == 60
+    assert perimeter.points_for("vacant", night=True) == 40
     assert DEFAULT_RULES["exterior_occupied"].points_for("vacant", night=True) == 15
 
 

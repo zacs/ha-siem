@@ -4,7 +4,7 @@ Each test tells a short story (a family evening, a mail carrier, a cleaner, a bu
 the way Home Assistant would have it: areas, devices and entities in the registries, SIEM set up from them.
 Changes come either physically (a device reporting, with a fresh context) or from Home Assistant (a service
 call: an automation, the app, a voice assistant, HomeKit Bridge, Presence Simulation). The assertions are the
-outcome a person would expect: no alert, a verify, a deter, an alarm, a break-glass message, and whether the
+outcome a person would expect: no alert, a verify, a deter, an alarm, a break glass or an outage alert, and whether the
 alarm trigger for the panel turned on.
 """
 
@@ -373,9 +373,9 @@ async def test_a_keypad_lockout_at_night_with_the_family_asleep(house, freezer):
     assert home.alerts == []
     await home.wait(120)
     await home.lock_event("Keypad temporarily disabled")
-    # keypad_lockout scores 30 with the family home: verify, and a break-glass message.
+    # keypad_lockout scores 30 with the family home: a verify, like anything else that scores. Nobody used a key.
     assert home.rules() == ["keypad_lockout"]
-    assert home.alerts == ["break_glass", "verify"]
+    assert home.alerts == ["verify"]
     assert not home.trigger_seen
 
 
@@ -721,18 +721,19 @@ async def test_the_front_door_opening_at_night(house, freezer):
 
 
 async def test_a_neighbor_with_a_key_nobody_told_siem_about(house, freezer):
-    """A neighbor lets themselves in with a key to water the plants, and nobody put it on the calendar. A lock
-    turned by hand while the house is empty is a break-glass message and, with the door, an alarm."""
+    """A neighbor lets themselves in with a key to water the plants, and nobody put it on the calendar. A key in an
+    empty house is break glass: straight to alarm, and the alarm trigger a minute later."""
     home = await house()
     await home.vacation()
     freezer.move_to("2026-10-21 18:00:00-07:00")
     await home.lock_event("Manual unlock operation")
     await home.physical("binary_sensor.front_door")
     assert home.alerts[0] == "break_glass" and "alarm" in home.alerts
-    # The break-glass message comes after the incident it carries was announced, and with its tier.
+    # The break-glass message comes after the incident it escalated was announced, at the tier it escalated to.
     kinds = [(kind, data.get("kind") or data.get("category")) for kind, data in home.events]
     assert kinds.index(("siem_incident", "opened")) < kinds.index(("siem_notification", "break_glass"))
-    assert notifications(home.events, "break_glass")[0]["incident"]["tier"] == "deter"
+    assert notifications(home.events, "break_glass")[0]["incident"]["tier"] == "alarm"
+    assert home.alerts[:2] == ["break_glass", "alarm"]
     await home.wait(60)
     assert home.trigger
 
@@ -1490,7 +1491,7 @@ async def test_a_flaky_sensor_counts_once_an_hour(house, freezer):
 async def test_a_sensor_that_died_before_a_restart_is_still_reported(house, freezer):
     """On vacation, the back door's sensor dies while SIEM is reloading. It never goes from working to unavailable
     while SIEM watches, but it's offline all the same: a couple of minutes on it counts, and after an hour of an
-    empty house it's a break-glass message."""
+    empty house it's an outage alert."""
     home = await house()
     await home.vacation()
     hass = home.hass
@@ -1503,12 +1504,12 @@ async def test_a_sensor_that_died_before_a_restart_is_still_reported(house, free
     await home.wait(2 * 60)
     assert home.rules() == ["sensor_offline"]
     await home.wait(3600)
-    assert "break_glass" in home.alerts
+    assert "outage" in home.alerts
 
 
 async def test_sensors_that_died_while_you_were_home_are_a_repair_job(house, freezer):
     """The bedroom motion sensor's battery dies on Monday; on Tuesday everyone leaves. That isn't someone breaking
-    in: no break glass when the house empties, and the digest says which sensors are down."""
+    in: no outage alert when the house empties, and the digest says which sensors are down."""
     home = await house()
     await home.physical("binary_sensor.bedroom_motion", "unavailable")
     await home.wait(3 * 3600)
@@ -1520,28 +1521,28 @@ async def test_sensors_that_died_while_you_were_home_are_a_repair_job(house, fre
 
 
 async def test_a_restart_does_not_make_an_old_outage_news_again(house, freezer):
-    """On vacation the back door's sensor dies: one break glass an hour later. Home Assistant restarts that night
+    """On vacation the back door's sensor dies: one outage alert an hour later. Home Assistant restarts that night
     with the sensor still dead: it is the same outage, not news."""
     home = await house()
     await home.vacation()
     await home.physical("binary_sensor.back_door", "unavailable")
     await home.wait(2 * 3600)
-    assert home.alerts == ["break_glass"], "one sensor alone is below verify; the outage in an empty house is told once"
+    assert home.alerts == ["outage"], "one sensor alone is below verify; the outage in an empty house is told once"
     hass = home.hass
     assert await hass.config_entries.async_unload(home.entry.entry_id)
     assert await hass.config_entries.async_setup(home.entry.entry_id)
     await hass.async_block_till_done()
     await home.wait(3 * 3600)
-    assert home.alerts == ["break_glass"]
+    assert home.alerts == ["outage"]
     await home.physical("binary_sensor.back_door", "off")
     await home.physical("binary_sensor.back_door", "unavailable")
     await home.wait(2 * 3600)
-    assert home.alerts == ["break_glass", "break_glass"], "back and gone again is a new outage"
+    assert home.alerts == ["outage", "outage"], "back and gone again is a new outage"
 
 
 async def test_an_entity_removed_from_home_assistant_is_left_out(house, freezer):
     """You took the hall motion sensor out of Home Assistant but not out of SIEM. It isn't offline, it's gone:
-    nothing scores and nothing breaks glass, and a repair says to take it out of SIEM's settings."""
+    nothing scores and nothing is told, and a repair says to take it out of SIEM's settings."""
     home = await house()
     hass = home.hass
     er.async_get(hass).async_remove("binary_sensor.hall_motion")
@@ -1589,7 +1590,7 @@ async def test_a_guest_leaving_is_announced(house, freezer):
 
 async def test_a_long_outage_on_vacation(house, freezer):
     """The Z-Wave stick dies on the second day away: one verify for all the sensors after two minutes, and one
-    break-glass message an hour in."""
+    outage alert an hour in."""
     home = await house()
     await home.vacation()
     for entity_id in ("binary_sensor.back_door", "binary_sensor.front_door", "binary_sensor.hall_motion"):
@@ -1597,7 +1598,7 @@ async def test_a_long_outage_on_vacation(house, freezer):
     await home.wait(150)
     assert home.alerts == ["verify"]
     await home.wait(3 * 3600)
-    assert home.alerts == ["verify", "break_glass"]
+    assert home.alerts == ["verify", "outage"]
 
 
 # --- The review of the house mode and outage work ---------------------------------------------------------------------
@@ -1605,14 +1606,56 @@ async def test_a_long_outage_on_vacation(house, freezer):
 
 async def test_a_picked_lock_at_night_is_still_a_break_in(house, freezer):
     """3 a.m., everyone asleep, nobody up. Most locks report a key or a picked lock from outside the same way as the
-    thumb-turn inside: a hand unlock. With nobody up first, the door after it is someone coming in."""
+    thumb-turn inside: a hand unlock. With nobody up first, it is break glass, and with everyone in bed it goes
+    straight to alarm before the door even opens."""
     freezer.move_to("2026-10-21 03:00:00-07:00")
     home = await house()
     assert home.mode == "family" and home.night
     await home.lock_event("Manual unlock operation")
+    assert home.alerts == ["break_glass", "alarm"]
     await home.physical("binary_sensor.front_door")
     await home.pulse("binary_sensor.hall_motion")
-    assert home.alerts == ["deter", "alarm"]
+    await home.wait(60)
+    assert home.trigger
+
+
+async def test_a_key_with_the_family_home_and_awake_is_a_deter(house, freezer):
+    """6 p.m., the family home and nobody moving for a while: a key in the front door is break glass, but with
+    people home and awake it goes to deter, an urgent push with no siren."""
+    freezer.move_to("2026-10-21 18:00:00-07:00")
+    home = await house()
+    assert home.mode == "family" and not home.night
+    await home.wait(20 * 60)
+    await home.lock_event("Manual unlock operation")
+    assert home.alerts == ["break_glass", "deter"]
+    await home.wait(120)
+    assert not home.trigger_seen
+
+
+async def test_a_key_right_after_a_resident_comes_home_is_theirs(house, freezer):
+    """On vacation, a resident comes home early: their phone reports home, then she unlocks the front door with their key.
+    The key is theirs, not break glass."""
+    home = await house()
+    await home.vacation()
+    freezer.move_to("2026-10-21 15:00:00-07:00")
+    await home.arrive("resident")
+    await home.lock_event("Manual unlock operation")
+    await home.physical("binary_sensor.front_door")
+    assert "break_glass" not in home.alerts and home.alerts == []
+
+
+async def test_a_key_before_the_phone_reports_home_is_still_called_off(house, freezer):
+    """On vacation, a resident comes home with their key before their phone joins the Wi-Fi. Break glass goes out at once, but
+    their phone reporting home inside the alarm grace brings the score down before the alarm trigger turns on."""
+    home = await house()
+    await home.vacation()
+    freezer.move_to("2026-10-21 15:00:00-07:00")
+    await home.lock_event("Manual unlock operation")
+    assert home.alerts == ["break_glass", "alarm"]
+    await home.wait(30)
+    await home.arrive("resident")
+    await home.wait(120)
+    assert not home.trigger_seen and home.score == 0
 
 
 async def test_the_thumb_turn_keeps_someone_up_on_their_way_out(house, freezer):
@@ -1630,7 +1673,7 @@ async def test_the_thumb_turn_keeps_someone_up_on_their_way_out(house, freezer):
 
 async def test_a_dead_sensor_stays_offline_through_its_integration_reloading(house, freezer):
     """On vacation the back door's sensor dies, and then its integration reloads: the entity goes away for a moment
-    and comes back, still unavailable. It is the same outage, and an hour on it's a break glass."""
+    and comes back, still unavailable. It is the same outage, and an hour on it's an outage alert."""
     home = await house()
     await home.vacation()
     hass = home.hass
@@ -1645,11 +1688,11 @@ async def test_a_dead_sensor_stays_offline_through_its_integration_reloading(hou
     assert home.coordinator.offline.since["binary_sensor.back_door"] == since
     assert "binary_sensor.back_door" not in home.coordinator.missing
     await home.wait(3600)
-    assert home.alerts == ["break_glass"]
+    assert home.alerts == ["outage"]
 
 
 async def test_a_sensor_removed_for_good_is_left_out_at_once(house, freezer):
-    """The back door's sensor is dead, then you delete it from Home Assistant: no break glass for it an hour on."""
+    """The back door's sensor is dead, then you delete it from Home Assistant: no outage alert for it an hour on."""
     home = await house()
     await home.vacation()
     hass = home.hass
@@ -1661,7 +1704,7 @@ async def test_a_sensor_removed_for_good_is_left_out_at_once(house, freezer):
     assert "binary_sensor.back_door" in home.coordinator.missing
     assert "binary_sensor.back_door" not in home.coordinator.offline.since
     await home.wait(3600)
-    assert "break_glass" not in home.alerts
+    assert "outage" not in home.alerts
 
 
 async def _restart_with_back_door_restored(home, entry_state: ConfigEntryState) -> None:
@@ -1679,14 +1722,14 @@ async def _restart_with_back_door_restored(home, entry_state: ConfigEntryState) 
 async def test_an_unreachable_device_of_a_running_integration_is_offline_first(house, freezer):
     """Home Assistant restarts while you're away, and the back door's sensor can't be reached: its integration is
     running, but it has only Home Assistant's placeholder. That may be a dead device rather than one taken out, so it's
-    an outage with its break glass first; only two hours on does it count as no longer provided."""
+    an outage with its alert first; only two hours on does it count as no longer provided."""
     home = await house()
     await home.vacation()
     await _restart_with_back_door_restored(home, ConfigEntryState.LOADED)
     await home.wait(3 * 60)
     assert home.rules() == ["sensor_offline"] and not home.coordinator.missing
     await home.wait(3600)
-    assert home.alerts == ["break_glass"]
+    assert home.alerts == ["outage"]
     await home.wait(3600)
     assert home.coordinator.missing == {"binary_sensor.back_door": "no longer provided by its integration"}
     assert "binary_sensor.back_door" not in home.coordinator.offline.since
@@ -1700,7 +1743,7 @@ async def test_an_integration_that_failed_to_start_leaves_an_outage(house, freez
     await _restart_with_back_door_restored(home, ConfigEntryState.SETUP_RETRY)
     await home.wait(3 * 3600)
     assert not home.coordinator.missing
-    assert "binary_sensor.back_door" in home.coordinator.offline.since and home.alerts == ["break_glass"]
+    assert "binary_sensor.back_door" in home.coordinator.offline.since and home.alerts == ["outage"]
 
 
 async def test_a_disabled_entity_is_left_out_until_it_is_enabled_again(house, freezer):

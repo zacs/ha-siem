@@ -141,10 +141,12 @@ async def test_outages_score_once_after_a_grace_period(hass, freezer, siem_event
     assert scored(entry) == [("sensor_offline", 25.0, None)]
     assert entry.runtime_data.engine.current.contributions[0].detail.startswith("3 sensors unavailable: Back Door, Kitchen Motion, Fridge Door")
     await tick(hass, freezer, 3600)
-    glass = notifications(siem_events, "break_glass")
-    assert len(glass) == 1 and "unavailable for over an hour while the house is vacant" in glass[0]["message"]
+    outage = notifications(siem_events, "outage")
+    assert len(outage) == 1 and "unavailable for over an hour while the house is vacant" in outage[0]["message"]
+    assert outage[0]["title"] == "SIEM sensor outage" and outage[0]["incident"] is None
     await tick(hass, freezer, 3600)
-    assert len(notifications(siem_events, "break_glass")) == 1
+    assert len(notifications(siem_events, "outage")) == 1
+    assert notifications(siem_events, "break_glass") == [], "an outage is not someone at a door"
 
 
 async def test_one_switch_lighting_a_room_and_contact_bounce_count_once(hass, freezer):
@@ -239,7 +241,8 @@ async def test_lock_events_only_for_configured_locks(hass, freezer, siem_events)
     hass.bus.async_fire("lock_code_manager_lock_state_changed", {"entity_id": "lock.front_door", "action_text": "Manual unlock operation", "code_slot": 0})
     await hass.async_block_till_done()
     glass = notifications(siem_events, "break_glass")
-    assert len(glass) == 1 and glass[0]["message"].startswith("Front Door Lock: a lock was unlocked by hand")
+    assert len(glass) == 1 and glass[0]["message"].startswith("Front Door Lock: unlocked by hand with nobody up inside, most likely with a key")
+    assert glass[0]["incident"]["tier"] == "alarm", "break glass in an empty house goes straight to alarm"
     hass.bus.async_fire("lock_code_manager_lock_state_changed", {"entity_id": "lock.front_door", "action_text": "Keypad unlock operation", "code_slot": 4})
     # Lock Code Manager's own entity for the slot reports the use too: a switched-off code still lets nobody in.
     hass.states.async_set("event.lcm_old", "2026-10-19T19:05:00+00:00", {"code_slot": 4, "name": "Old cleaner", "active": False, "operation": "unlock"})
@@ -263,7 +266,7 @@ async def test_zwave_js_lock_notifications(hass, freezer, siem_events):
     notify("Keypad temporary disabled")
     await hass.async_block_till_done()
     assert [r for r, _, _ in scored(entry)] == ["keypad_lockout"]
-    assert len(notifications(siem_events, "break_glass")) == 1
+    assert notifications(siem_events, "break_glass") == [], "a lockout is scored like anything else, not break glass"
     notify("Unlock by RF with invalid user code", userId=7)
     await hass.async_block_till_done()
     assert hass.states.get("sensor.siem_house_mode").state == "vacant", "a code the lock turned away"
@@ -364,7 +367,7 @@ async def test_an_offline_weight_raised_before_its_ceiling_comes_back_down(hass,
     assert entry.runtime_data.store.weights == {"sensor_offline": 1.0, "interior_occupied": 1.4641, "light_physical": 0.9}
 
 
-async def test_a_sensor_dead_at_boot_after_the_house_emptied_unseen_gets_a_break_glass(hass, hass_storage, freezer, siem_events):
+async def test_a_sensor_dead_at_boot_after_the_house_emptied_unseen_is_told(hass, hass_storage, freezer, siem_events):
     """Everyone left while Home Assistant was down, so no emptying time was stored; the back door was dead at boot,
     its placeholder written as Home Assistant loaded, before SIEM. The house emptied when Alice's linger ended, before
     that, so the outage began in the empty house."""
@@ -377,13 +380,13 @@ async def test_a_sensor_dead_at_boot_after_the_house_emptied_unseen_gets_a_break
     entry = await setup_siem(hass, before=dead_at_boot)
     assert entry.runtime_data.store.empty_since == now - 3 * 3600 + 30 * 60
     await tick(hass, freezer, 3600)
-    glass = notifications(siem_events, "break_glass")
-    assert len(glass) == 1 and glass[0]["message"].startswith("Back Door unavailable for over an hour")
+    outage = notifications(siem_events, "outage")
+    assert len(outage) == 1 and outage[0]["message"].startswith("Back Door unavailable for over an hour")
 
 
 async def test_a_stored_emptying_time_is_kept_over_the_guess(hass, hass_storage, freezer, siem_events):
     """The house was empty before the restart, from a known time: that time stands, and a sensor that died before it,
-    while people were home, is a repair job, not a break glass."""
+    while people were home, is a repair job for the digest, not an outage alert."""
     now = dt_util.utcnow().timestamp()
     data = {"house_mode": {"last_home_seen": now - 3 * 3600}, "empty_since": now - 600, "offline": {"since": {"binary_sensor.back_door": now - 900}}}
     hass_storage["siem.storage"] = {"version": 1, "minor_version": 1, "key": "siem.storage", "data": data}
@@ -394,7 +397,7 @@ async def test_a_stored_emptying_time_is_kept_over_the_guess(hass, hass_storage,
     entry = await setup_siem(hass, before=dead)
     assert entry.runtime_data.store.empty_since == now - 600
     await tick(hass, freezer, 3600)
-    assert notifications(siem_events, "break_glass") == []
+    assert notifications(siem_events, "outage") == []
 
 
 async def test_removing_siem_removes_its_repair(hass, freezer):

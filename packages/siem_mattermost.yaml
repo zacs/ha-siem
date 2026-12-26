@@ -2,7 +2,7 @@
 # SIEM Security: alerts to Mattermost (package)
 # =============================================================================
 #
-# Posts every SIEM alert, break-glass message and digest to a Mattermost
+# Posts every SIEM alert, break glass, outage and digest to a Mattermost
 # channel as one coloured attachment: the headline, the timeline, the room,
 # the house mode, the score and the top contributors, plus the camera snapshot
 # when one was saved. The post has no text of its own, so everything
@@ -32,7 +32,7 @@
 automation:
   - id: siem_mattermost
     alias: SIEM to Mattermost
-    description: Posts SIEM alerts, break-glass messages and the digest to Mattermost, with label buttons.
+    description: Posts SIEM alerts, break glass, outages and the digest to Mattermost, with label buttons.
     mode: queued
     max: 25
     triggers:
@@ -69,7 +69,7 @@ automation:
                   n: "{{ trigger.event.data }}"
                   incident: "{{ n.incident or {} }}"
                   color: >-
-                    {{ {'verify': '#F5B700', 'deter': '#F57C00', 'alarm': '#D32F2F', 'break_glass': '#D32F2F', 'digest': '#1976D2'}.get(n.category, '#607D8B') }}
+                    {{ {'verify': '#F5B700', 'deter': '#F57C00', 'alarm': '#D32F2F', 'break_glass': '#D32F2F', 'outage': '#607D8B', 'digest': '#1976D2'}.get(n.category, '#607D8B') }}
                   timeline: |-
                     {%- for e in incident.get('timeline', []) %}
                     - {{ (e.at | as_datetime | as_local).strftime('%H:%M:%S') }}: **{{ e.rule }}** {{ '%+g' | format(e.points) }} {{ e.name or '' }} {{ e.detail or '' }}

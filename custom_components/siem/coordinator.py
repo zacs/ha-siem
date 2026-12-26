@@ -6,6 +6,7 @@ from collections.abc import Callable, Coroutine
 from datetime import date, datetime, time, timedelta
 import functools
 import logging
+import math
 from typing import Any
 
 from homeassistant.components import webhook
@@ -72,7 +73,7 @@ from .core.rules import (
     validate_rule_config,
     validate_settings,
 )
-from .core.scoring import TIER_ALARM, TIER_NONE, TIER_VERIFY
+from .core.scoring import TIER_ALARM, TIER_DETER, TIER_NONE, TIER_VERIFY, decay
 from .core.weights import LABELS, apply_label, reset_weights
 from .digest import DigestRunner
 from .labels import async_handle_label
@@ -207,7 +208,7 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._entry_at = -1e12
         # Sensors that are unavailable, kept across restarts; when the house last emptied; and configured entities that
         # Home Assistant no longer has, which are left out of everything and listed in a repair.
-        self.offline = OfflineTracker(c.OFFLINE_GRACE_S, c.OFFLINE_RESCORE_S, c.OFFLINE_BREAK_GLASS_S)
+        self.offline = OfflineTracker(c.OFFLINE_GRACE_S, c.OFFLINE_RESCORE_S, c.OFFLINE_TELL_S)
         self.offline.restore(store.offline)
         self._empty_since: float | None = store.empty_since
         self._starting = True
@@ -370,7 +371,7 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return "removed from Home Assistant" if registry is None else None
         if state.attributes.get("restored") and registry is not None and now - state.last_changed.timestamp() >= c.MISSING_GRACE_S:
             # A device that was unreachable when Home Assistant started looks the same at first: until it has had time
-            # to come back, it is an outage, with its break glass in an empty house.
+            # to come back, it is an outage, told after an hour in an empty house.
             config_entry = self.hass.config_entries.async_get_entry(registry.config_entry_id) if registry.config_entry_id else None
             if config_entry is None or config_entry.state == ConfigEntryState.LOADED:
                 return "no longer provided by its integration"
@@ -576,7 +577,7 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _process(self, now: float, force: bool = False, break_glass: str | None = None) -> None:
         """Advance the engine, publish, and announce transitions and alerts as events.
 
-        A ``break_glass`` message goes out once the incident it carries has been announced, ahead of its tier alerts.
+        A ``break_glass`` message goes out once the incident it escalated has been announced, ahead of its tier alerts.
         """
         self._refresh_mode(now)
         # Compared with what was last announced: a sensor report or a score may have refreshed the mode first.
@@ -633,9 +634,21 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.cause = previous
 
     def _score(
-        self, rule_id: str, now: float, entity_id: str | None, room: str | None, detail: str, points: float | None = None, allow_open: bool = True, gated: bool = False
+        self,
+        rule_id: str,
+        now: float,
+        entity_id: str | None,
+        room: str | None,
+        detail: str,
+        points: float | None = None,
+        allow_open: bool = True,
+        gated: bool = False,
+        break_glass: str | None = None,
     ) -> bool:
-        """Add ``rule_id`` to the incident; return False when it counted for nothing (held, 0 points, or weak alone)."""
+        """Add ``rule_id`` to the incident; return False when it counted for nothing (held, 0 points, or weak alone).
+
+        ``break_glass`` is the message to send once the incident it escalated has been announced.
+        """
         self._refresh_mode(now)
         if not gated and (held := self._night_hold(rule_id, now)):
             self._skip(entity_id, rule_id, held)
@@ -653,12 +666,9 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if rule_id == "exterior_door_opened":
             self._entry_at = now
         _LOGGER.debug("%s scored %s %+.1f (%s)", entity_id or "house", rule_id, contribution.points, detail)
-        message = None
-        if (rule_id == "manual_unlock" and self.house_mode == MODE_VACANT) or rule_id == "keypad_lockout":
-            message = f"{self.entity_name(entity_id)}: {self.rules[rule_id].description.lower()} ({detail})"
         # An entity new to the incident is published now, not after the rate limit, so the incident's entities are current.
         earlier = self.engine.current.contributions[:-1] if self.engine.current else []
-        self._process(now, force=entity_id is not None and all(c.entity_id != entity_id for c in earlier), break_glass=message)
+        self._process(now, force=entity_id is not None and all(c.entity_id != entity_id for c in earlier), break_glass=break_glass)
         return True
 
     def _skip(self, entity_id: str | None, rule_id: str | None, why: str) -> None:
@@ -1135,12 +1145,7 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         label = str(label or kind)
         if kind == KIND_MANUAL_UNLOCK:
             self.modes.note_activity(now)
-            if self.asleep and self._someone_up(now):
-                # One of them, up inside, turning the thumb-turn on the way out: they are still up, and the door after it
-                # is theirs. In a quiet house it may as well be a key or a picked lock from outside, which most locks
-                # report the same way, so on its own it says nobody is up.
-                self._last_inside = now
-            self._score("manual_unlock", now, lock, None, label)
+            self._hand_unlock(now, lock, label)
         elif kind == KIND_KEYPAD_UNLOCK and pin_disabled(slot, self.lcm_slots):
             self._score("pin_not_allowed", now, lock, None, f"{label}, slot {slot} ({self.lcm_slots[slot].name})")
         elif kind == KIND_KEYPAD_UNLOCK:
@@ -1150,6 +1155,39 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._let_in(now, f"code at {self.entity_name(lock)}" + (f", slot {slot}" if slot is not None else ""), person=known.name if known else None, from_outside=True)
         elif kind == KIND_KEYPAD_LOCKOUT:
             self._score("keypad_lockout", now, lock, None, label)
+
+    def _hand_unlock(self, now: float, lock: str, label: str) -> None:
+        """Break glass: a door opened with a key escalates at once, whatever else the score holds.
+
+        Most locks report a key and the inside thumb-turn the same way, as a hand unlock. Someone up inside just before
+        is someone turning it on their way out, and a resident or guest whose phone just came home, or someone just
+        let in, is opening the door they were expected at: neither scores. Otherwise it is a key from outside: the
+        incident goes straight to alarm in an empty house or at night with everyone in bed, and to deter with the family
+        home and awake. Guest and service modes expect someone with a key, so it scores nothing there. It holds at its
+        tier through the alarm grace, so a resident whose phone reports home a moment later still brings it down
+        before the alarm trigger turns on.
+        """
+        self._refresh_mode(now)
+        if self._someone_up(now):
+            if self.asleep:
+                # One of them, up inside, on the way out: they are still up, and the door after it is theirs.
+                self._last_inside = now
+            self._skip(lock, "manual_unlock", "someone was up inside just before: the thumb-turn, on the way out")
+            return
+        if now < max(self._last_arrival, self._last_let_in) + c.NIGHT_EXPECTED_S:
+            self._skip(lock, "manual_unlock", "someone just came home or was let in: their key")
+            return
+        base = self.rules["manual_unlock"].points_for(self.house_mode, self.night)
+        if base <= 0:
+            self._skip(lock, "manual_unlock", f"{self.scoring} gives it 0 points")
+            return
+        tier = TIER_ALARM if self.house_mode == MODE_VACANT or self.asleep else TIER_DETER
+        # Enough that the score is still at the tier when the alarm grace ends, as everything in it decays.
+        held = decay(1.0, c.ALARM_GRACE_S, self.settings.half_life_min) * self.engine.weights.get("manual_unlock", 1.0)
+        needed = (self.settings.thresholds[tier] - self.engine.score_joined(now, now + c.ALARM_GRACE_S)) / held if held > 0 else 0.0
+        points = max(base, math.ceil(needed + 0.5))
+        message = f"{self.entity_name(lock)}: unlocked by hand with nobody up inside, most likely with a key ({label})"
+        self._score("manual_unlock", now, lock, None, label, points=points, break_glass=message)
 
     @callback
     @_safe
@@ -1167,8 +1205,8 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         One sensor dropping out is usually a battery or the Wi-Fi, and stays below verify. Several going in the same
         incident, at once or a minute apart as a hub dies, count two thirds as much again, once: a verify, never more.
-        A flaky sensor counts at most once an hour. An outage that began while the house was empty is a break glass
-        after an hour, once per outage, restarts included; one that began while people were home is in the digest.
+        A flaky sensor counts at most once an hour. An outage that began while the house was empty is told after an
+        hour, as an outage alert, once per outage, restarts included; one that began while people were home is in the digest.
         """
         due = self.offline.due(now)
         if due:
@@ -1196,7 +1234,7 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if stale := self.offline.stale(now, self._empty_since):
             self._save_offline()
             names = ", ".join(self.entity_name(e) for e in stale)
-            self.alerts.break_glass(f"{names} unavailable for over an hour while the house is vacant")
+            self.alerts.outage(f"{names} unavailable for over an hour while the house is vacant")
 
     async def _tick(self, _now: datetime) -> None:
         try:

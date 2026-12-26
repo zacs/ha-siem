@@ -67,7 +67,7 @@ trouble scores. At night it watches the house again; see below. Rules marked
 | `appliance_on` | 15, 0, 0, 0, 15 | A room's power sensor rises above its threshold (default 30 W). Never one whose name reads as a fridge, freezer, heater, pump or the like. Only backs up someone inside |
 | `water_flow` | 15, 0, 0, 0, 15 | Water flow rises above its threshold. Only backs up someone inside |
 | `load_residual` | 10, 0, 0, 0, 0 | House power, minus loads that run on their own, steps up and stays up. Only backs up someone inside |
-| `manual_unlock` | 60, 0, 0, 0, 0 | A lock is unlocked by hand |
+| `manual_unlock` | 80, 0, 0, 50, 80 | Break glass: a door unlocked with a key. Scores at least what it takes to reach alarm (vacant, night) or deter (family); see [Break glass](#break-glass) |
 | `pin_not_allowed` | 30, 30, 30, 20, 20 | A code Lock Code Manager has switched off still opens a lock |
 | `keypad_lockout` | 40, 40, 40, 30, 30 | A lock reports a keypad lockout after repeated bad codes; one wrong code does not count, and few locks send this |
 | `sensor_offline` | 15, 0, 0, 0, 0 | A door, window, motion or Wi-Fi motion sensor, or a lock, stays unavailable for two minutes, or is newly unavailable when Home Assistant starts. One sensor alone stays below verify; more in the same incident add two thirds as much again, once. The same sensor counts at most once an hour, and an outage already known before a restart isn't counted again. An entity removed from Home Assistant isn't offline: it's left out, and a repair lists it |
@@ -146,7 +146,7 @@ filling, a Wi-Fi motion sensor fooled by the signal. `appliance_on`,
 `water_flow` and `load_residual` never open an incident, and add to one only
 once it holds something that says a person may be inside: an exterior door,
 someone in a room, a contact on something you open, a light at the switch, a
-hand unlock or a disabled code. `door_csi_motion` likewise needs one of those,
+key (break glass) or a disabled code. `door_csi_motion` likewise needs one of those,
 or a gate, a shed, someone seen outside or a keypad lockout.
 
 ## Suppressors
@@ -300,5 +300,33 @@ of your own.
 
 Verify raises an alert once per incident, and again if the score doubles.
 Deter and alarm raise one every time the incident climbs to them. Break glass
-raises one whatever the score: a hand unlock while vacant, a keypad lockout,
-or a sensor unavailable for over an hour while vacant.
+raises one when someone opens a door with a key, as it escalates the incident;
+see [Break glass](#break-glass). A sensor unavailable for over an hour in an
+empty house raises an outage alert, once per outage.
+
+## Break glass
+
+Break glass is someone opening a door with a key: a deliberate or emergency
+way in, which escalates at once instead of waiting for the score to build up.
+
+Most locks report a key from outside and the thumb-turn inside the same way,
+as a hand unlock, so SIEM goes by what came before it:
+
+- **Someone up inside just before** (a sensor that came on in the last two
+  minutes, or one that came on in the last fifteen and is still on, not a weak
+  one) is someone turning the thumb-turn on their way out. Nothing scores.
+- **A resident or guest whose phone came home in the last ten minutes, or
+  someone let in,** is using their key. Nothing scores.
+- **Otherwise it's a key, and break glass.** The incident goes straight to
+  alarm in an empty house or at night with everyone in bed, and to deter with
+  the family home and awake. A `break_glass` alert goes out with it. Guest and
+  service modes expect someone with a key, so it scores nothing there.
+
+`manual_unlock` scores whatever it takes to reach that tier and hold it through
+the minute's grace before the alarm trigger, whatever the labels have done to
+its weight, and never less than its points in the table. A resident whose
+phone reports home in that minute still brings the score down before the
+trigger turns on. Set a mode's points to 0 to turn break glass off for it.
+
+A keypad lockout isn't break glass: nobody got in. It scores like anything
+else, which is a verify on its own.

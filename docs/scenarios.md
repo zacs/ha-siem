@@ -13,7 +13,7 @@ in bed; with nobody home, it's inside the night window.
 | A business trip: you away, your partner home using Apple Home, the kids home | Family: your partner's person entity follows their phone and watch | Nothing |
 | The same trip with your partner not among the residents | Vacant | Alerts, until you set the mode to family |
 | Kids in the yard and through the gate | Family | Nothing |
-| Someone tries codes until the keypad locks out, 2 a.m. | Family, night | Verify and break glass |
+| Someone tries codes until the keypad locks out, 2 a.m. | Family, night | Verify |
 | A kid comes home with their code | Family | Nothing |
 | The mail carrier rings the doorbell | Vacant | Nothing (18) |
 | A parcel at the door at 11 p.m. | Vacant, night | Verify (27) |
@@ -25,12 +25,16 @@ in bed; with nobody home, it's inside the night window.
 | Gate, back door, kitchen, by day | Vacant | Alarm; the trigger a minute later |
 | In through a window with no sensor: bedroom, hall, closet | Vacant | Verify, deter, alarm |
 | The front door at 2 a.m., then the hall | Vacant, night | Deter, then alarm |
-| A neighbor with a key nobody mentioned | Vacant | Break glass and alarm |
+| A neighbor with a key nobody mentioned | Vacant | Break glass, straight to alarm; the trigger a minute later |
+| A key in the front door at 3 a.m. with nobody up | Family, night | Break glass, straight to alarm |
+| A key in the front door at 6 p.m., nobody moving inside | Family | Break glass and deter; no trigger |
+| Home early with a key, the phone already home | Vacant, then family | Nothing |
 | Home through the garage, the phone 30 seconds late | Vacant, then family | Verify and alarm alerts, then the score drops to 0; the trigger never turns on |
 | Home with the phone on time | Family | Nothing |
 | Home at 11:30 p.m. with a code, the phone late | Vacant, night, then guest | Verify for someone on the porch at night, then nothing |
 | A friend house-sits, their phone seen by your Wi-Fi | Guest | Nothing; vacant again half an hour after they leave |
 | The friend comes in with a key before their phone joins the Wi-Fi | Vacant, then guest | Break glass and alarm alerts, then the score drops to 0; the trigger never turns on |
+| The cleaners' day, with their key | Service | Nothing |
 | The cleaner's code and three hours of cleaning | Guest | Nothing; vacant again half an hour after they go out the door |
 | A neighbor on the calendar as `Guest:` | Guest | Nothing |
 | The cleaners' day on a Workday sensor: a key, every room, the water | Vacant, night, then service from 6 a.m. | Nothing from the cleaners; a back door at 1 a.m., before service mode starts, is a deter |
@@ -58,16 +62,16 @@ in bed; with nobody home, it's inside the night window.
 | The app or Apple Home, from far away | Vacant | Nothing |
 | A light switched by its own app, such as a Hue schedule | Vacant | Verify; see below |
 | Z-Wave JS restarts | Vacant | Nothing |
-| The Z-Wave stick dies on vacation | Vacant | Verify after two minutes, break glass after an hour |
+| The Z-Wave stick dies on vacation | Vacant | Verify after two minutes, an outage alert after an hour |
 | A motion sensor's battery dies while you're home, then you leave | Family, then vacant | Nothing; the digest lists it as unavailable |
-| Home Assistant restarts on vacation with a sensor still dead | Vacant | Nothing more: the break glass already went out for that outage |
+| Home Assistant restarts on vacation with a sensor still dead | Vacant | Nothing more: the outage alert already went out |
 | A sensor you removed from Home Assistant is still in SIEM's settings | Vacant | Nothing; a repair lists it |
 | The fridge, the water heater, the ice maker, in an empty house | Vacant | Nothing |
 | An automation closes the blinds and the kitchen motion sensor sees them | Vacant | Nothing |
 | A Wi-Fi motion sensor at the door fires every ten minutes with nobody there | Vacant | Nothing |
 | A Zigbee stick dies and its sensors drop out a minute apart | Vacant | One verify; never the alarm |
 | A window sensor drops out for three minutes every ten | Vacant | Nothing: one sensor is below verify, and counts at most once an hour |
-| The back door's sensor dies while SIEM is reloading | Vacant | Break glass after an hour, as if it had died while watched |
+| The back door's sensor dies while SIEM is reloading | Vacant | An outage alert after an hour, as if it had died while watched |
 | Someone lingers in the backyard at 1 a.m. while you sleep | Family, night | Verify, again once the score has doubled, never past verify |
 | Someone comes through the side gate at 1 a.m. while you sleep | Family, night | Deter (64) |
 | Gate, back door, kitchen, at 3 a.m. | Family, night | Alarm; the trigger a minute later |

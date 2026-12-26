@@ -325,12 +325,16 @@ Locks are whole-house settings for three reasons:
 
 How each lock event scores:
 
-- **Unlocking the door lock by hand** (a key from outside, or the thumb turn
-  from inside)
-  while the house is empty scores `manual_unlock`, 60 points, and sends a
-  break-glass message. Either a resident whose phone is
-  late, or someone with a key you didn't tell SIEM about, or someone who
-  shouldn't have one. Everything in the next five minutes counts twice.
+- **Unlocking the door lock by hand** is a key from outside or the thumb
+  turn inside, which most locks report the same way. With someone up inside
+  just before, it's the thumb turn and scores nothing; so does a key right
+  after a resident's or guest's phone came home. Otherwise it's break glass:
+  `manual_unlock` takes the incident straight to alarm in an empty house or at
+  night with everyone in bed, and to deter with the family home and awake, and
+  a `break_glass` alert goes out. Guest and service modes expect a key, so it
+  scores nothing there. A resident whose phone is late still calls it off
+  within the minute's grace before the alarm trigger. Everything in the next
+  five minutes counts twice. See [Break glass](scoring.md#break-glass).
 - **A code the lock accepts** lets someone in: whoever typed it was given
   it, so SIEM doesn't need to know whose it is. A code the lock turned away
   ("Unlock by RF with invalid user code") lets nobody in. The house goes to guest mode
@@ -340,7 +344,7 @@ How each lock event scores:
   see
   [Someone let in is inside until they go out](scoring.md#someone-let-in-is-inside-until-they-go-out).
 - **A keypad lockout** after repeated bad codes scores `keypad_lockout`, 40
-  (30 with the family home), and sends a break-glass message. A single
+  (30 with the family home), a verify like anything else that scores. A single
   wrong code is a typo and doesn't count. Few locks report lockouts; Z-Wave
   JS calls it *Keypad temporary disabled*.
 
@@ -506,7 +510,7 @@ save its room again in **Configure**. The rest are read as things happen.
   the same incident (a hub dying takes them a minute apart) add two thirds as
   much again, once, which is a verify. A sensor that keeps dropping out counts
   at most once an hour. If it went while the house was empty, and is still
-  out an hour later, that's a break-glass message, once per outage. One that
+  out an hour later, that's an `outage` alert, once per outage. One that
   went while people were home is a repair job, not a break-in: the digest
   lists every sensor that is unavailable, and since when. SIEM remembers
   outages across restarts, so a sensor that was already dead isn't news

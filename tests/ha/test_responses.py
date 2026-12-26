@@ -86,7 +86,7 @@ async def test_the_alarm_panel_is_never_touched(hass, freezer, siem_events, serv
     assert hass.states.get("sensor.siem_recommended_alarm_mode").state == "armed_away"
     # The recommendation is a sensor for your own automations; SIEM never calls the panel or a notify service.
     assert not [call for call in service_calls if call[0] in ACTION_DOMAINS]
-    assert {n["category"] for n in notifications(siem_events)} <= {"verify", "deter", "alarm", "break_glass", "digest", "house_mode"}
+    assert {n["category"] for n in notifications(siem_events)} <= {"verify", "deter", "alarm", "break_glass", "outage", "digest", "house_mode"}
 
 
 async def test_digest_falls_back_to_counts_without_an_ai_task(hass, freezer, siem_events):
