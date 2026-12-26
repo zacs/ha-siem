@@ -32,3 +32,15 @@ def test_people_labels_never_lower_weights():
     assert weights == {}
     with pytest.raises(ValueError):
         apply_label(weights, ["a"], "meh")
+
+
+def test_one_offline_sensor_never_rises_to_verify():
+    """sensor_offline is a bystander in a real break-in: "real" can't raise it past 1.0, "false alarm" still lowers it."""
+    weights: dict[str, float] = {}
+    for _ in range(6):
+        apply_label(weights, ["sensor_offline", "interior_occupied"], "real")
+    assert weight_for(weights, "sensor_offline") == 1.0
+    assert weights["interior_occupied"] == 1.5
+    assert 15 * weight_for(weights, "sensor_offline") < 20
+    apply_label(weights, ["sensor_offline"], "false_alarm")
+    assert weights["sensor_offline"] == 0.9

@@ -126,6 +126,15 @@ class HouseModeMachine:
             self._last_home_seen = now
         self._anyone_home = anyone_home
 
+    def emptied_at(self, now: float) -> float:
+        """Return a best guess at when the house last emptied, for a start that doesn't know.
+
+        The last resident and the last guest each count as home for their linger after they were last seen, so the
+        house emptied when the later linger ended. Nobody ever seen home: it has been empty all along (0).
+        """
+        ends = [seen + linger for seen, linger in ((self._last_home_seen, FAMILY_LINGER_S), (self._last_guest_seen, GUEST_LINGER_S)) if seen is not None]
+        return min(now, max(ends)) if ends else 0.0
+
     def set_guest_presence(self, anyone_here: bool, now: float) -> None:
         """Record whether any guest's device tracker is home."""
         if anyone_here or self._guest_here:

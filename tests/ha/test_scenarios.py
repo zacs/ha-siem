@@ -1800,6 +1800,25 @@ async def test_who_is_home_is_announced_once_per_change(house, freezer):
     assert all(n["incident"] is None for n in changes)
 
 
+async def test_who_left_while_siem_was_down_is_announced_once_it_is_back(house, freezer):
+    """SIEM is down for an hour while the family goes out: back, it announces family to vacant once, saying it
+    happened while it was restarting. Down and back with nothing changed, it says nothing."""
+    home = await house()
+    hass = home.hass
+    assert await hass.config_entries.async_unload(home.entry.entry_id)
+    await home.leave("resident", "partner")
+    await home.wait(60 * 60)
+    assert await hass.config_entries.async_setup(home.entry.entry_id)
+    await hass.async_block_till_done()
+    changes = notifications(home.events, "house_mode")
+    assert [(n["previous_house_mode"], n["house_mode"]) for n in changes] == [("family", "vacant")]
+    assert changes[0]["message"].splitlines() == ["Family to vacant: nobody is home.", "It changed while Home Assistant or SIEM was restarting."]
+    assert await hass.config_entries.async_reload(home.entry.entry_id)
+    await hass.async_block_till_done()
+    await home.wait(60)
+    assert len(notifications(home.events, "house_mode")) == 1
+
+
 async def test_why_someone_let_in_stopped_counting_goes_with_its_own_change(house, freezer):
     """The house-sitter, let in with their code, goes out; their phone is still on the Wi-Fi, so guest mode holds and
     nothing is announced. When the phone leaves too, the change says nothing about the code."""

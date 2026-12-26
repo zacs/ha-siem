@@ -53,7 +53,10 @@ When each category fires:
   vacant, set by hand or worked out. The message says from what to what and
   why, such as *Guest to vacant: nobody is home*, and, when someone let in with
   a code stopped counting as inside, why. Never with an incident, so a phone
-  doesn't file it under an alert. Not when Home Assistant starts.
+  doesn't file it under an alert. Not for the mode found when Home Assistant
+  starts, unless it differs from the last one announced: a change while Home
+  Assistant or SIEM was down is announced once Home Assistant has started,
+  and says so.
 - `digest` at each digest time, or when you run `siem.run_digest` (but not
   for a preview).
 
