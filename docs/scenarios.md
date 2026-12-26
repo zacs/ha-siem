@@ -97,6 +97,7 @@ in bed; with nobody home, it's inside the night window.
 | A burglar comes in by day, then stands still | Vacant | Alarm, held for half an hour after the score drops; the trigger follows the score |
 | Motion in three rooms from a pet, sensors left at medium | Vacant | Deter at most: motion again counts half |
 | A presence sensor goes off by itself every few minutes | Vacant | Deter, each time counting for less; afterwards the sensor is turned down a little, and drifts back over months |
+| A presence sensor sees the neighbours every five minutes all evening | Vacant | One deter, then nothing: the incident closes while it keeps going |
 | The side gate at 1 a.m. two nights running | Vacant | Verify, then a deter for coming back |
 
 The rows marked *see below* are the judgment calls described under

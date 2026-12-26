@@ -101,7 +101,7 @@ def test_a_chain_needs_its_first_rule_to_come_first(engine):
     engine.add("interior_occupied", mode="vacant", now=0)
     engine.add("door_csi_motion", mode="vacant", now=200)
     again = engine.add("interior_occupied", mode="vacant", now=400)
-    assert again.multiplier == 0.5, "no chain: only the repeat's half"
+    assert again.multiplier == 1.0
 
 
 def test_open_with_reads_the_incident_a_rule_would_join(engine):
@@ -251,8 +251,8 @@ def test_someone_arriving_brings_the_tier_down_at_once(engine):
 
 def test_the_same_sensor_again_counts_for_less_each_time(engine):
     """A chatty presence sensor is one sign repeated; a second door is new evidence."""
-    points = [engine.add("light_physical", mode="vacant", now=t * 300, entity_id="light.hall").points for t in range(5)]
-    assert points == [45, 22.5, 11.25, 5.625, 5.625]
+    points = [engine.add("light_physical", mode="vacant", now=t, entity_id="light.hall").points for t in range(4)]
+    assert [round(p, 1) for p in points] == [45, 22.5, 11.3, 5.6]
     other = engine.add("light_physical", mode="vacant", now=1600, entity_id="light.kitchen")
     assert other.points == 45
     engine.add("exterior_door_opened", mode="vacant", now=1700, entity_id="binary_sensor.back")
@@ -281,3 +281,23 @@ def test_a_label_moves_the_sensors_that_drove_the_incident(engine):
     _, changes = engine.label("false_alarm")
     assert changes == {"binary_sensor.back": (1.0, 0.9), "binary_sensor.gate": (1.0, 0.9)}, "the top two, not the yard"
     assert engine.current.as_dict()["sources"] == {"binary_sensor.gate": 30, "binary_sensor.back": 60, "binary_sensor.yard": 10}
+
+
+def test_a_sensor_going_off_every_five_minutes_fades_to_nothing():
+    """A presence sensor picking up the neighbours every five minutes in an empty house: a deter once, and then SIEM
+    is used to it. The incident closes while the sensor keeps going, and no new one opens. Quiet for a few hours, it
+    counts again."""
+    engine = IncidentEngine(DEFAULT_RULES, EngineSettings(), {})
+    peak, opened = 0.0, 0
+    for k in range(12 * 8):
+        now = k * 300
+        engine.add("interior_occupied", mode="vacant", now=now, entity_id="binary_sensor.dining_mmwave", points=50)
+        events = engine.evaluate(now)
+        opened += sum(1 for e in events if e.kind == EVENT_OPENED)
+        peak = max(peak, engine.score(now))
+    assert 50 <= peak < 80 and opened == 1
+    assert engine.current is None, "closed, though the sensor never stopped"
+    assert engine.add("interior_occupied", mode="vacant", now=8 * 3600, entity_id="binary_sensor.dining_mmwave", points=50) is None
+    assert engine.skipped and "used to it" in engine.skipped
+    back = engine.add("interior_occupied", mode="vacant", now=14 * 3600, entity_id="binary_sensor.dining_mmwave", points=50)
+    assert back is not None and back.points > 40

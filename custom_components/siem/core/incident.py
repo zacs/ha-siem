@@ -8,8 +8,8 @@ from dataclasses import dataclass, field
 import secrets
 from typing import Any
 
-from .rules import REPEAT_BY_RULE, REPEAT_EXEMPT, REPEAT_FACTOR, REPEAT_FLOOR, EngineSettings, Rule, chain_factor
-from .scoring import TIER_NONE, TIERS, Contribution, compute_score, contribution_value, tier_for, tier_rank, top_contributors
+from .rules import HABITUATION_HALF_LIFE_S, REPEAT_BY_RULE, REPEAT_EXEMPT, REPEAT_FACTOR, REPEAT_FLOOR, EngineSettings, Rule, chain_factor
+from .scoring import MIN_CONTRIBUTION, TIER_NONE, TIERS, Contribution, compute_score, contribution_value, tier_for, tier_rank, top_contributors
 from .weights import LABELS, apply_label, effective_weight, top_sources
 
 EVENT_OPENED = "opened"
@@ -136,6 +136,10 @@ class IncidentEngine:
         self.recent: deque[Incident] = deque(maxlen=20)
         self._pending: list[IncidentEvent] = []
         self._last_publish: tuple[float, float, str] | None = None
+        # How used SIEM is to each sensor going off: one for every time it did, halving every hour. Kept across incidents.
+        self._habituation: dict[str, tuple[float, float]] = {}
+        # Why the last add scored nothing, when it was the sensor going off again too soon.
+        self.skipped: str | None = None
 
     @property
     def last_incident(self) -> Incident | None:
@@ -171,6 +175,15 @@ class IncidentEngine:
         return current is not None and (
             now - current.last_event <= self.settings.join_window_s or self.score(now) >= self.settings.close_below or current.tier != TIER_NONE
         )
+
+    def habituation(self, key: str, now: float) -> float:
+        """Return how many times ``key`` went off lately, each one halving in weight every hour."""
+        level, at = self._habituation.get(key, (0.0, now))
+        level *= 0.5 ** (max(now - at, 0.0) / HABITUATION_HALF_LIFE_S)
+        if level < 0.01:
+            self._habituation.pop(key, None)
+            return 0.0
+        return level
 
     def live_tier(self, now: float) -> str:
         """Return the tier the open incident's score is at now, without the hold."""
@@ -225,9 +238,21 @@ class IncidentEngine:
         """
         if rule_id not in self.rules:
             raise ValueError(f"unknown rule {rule_id!r}")
+        self.skipped = None
         base = self.rules[rule_id].points_for(mode, night) if points is None else points
         if base <= 0:
             return None
+        # The same sensor going off again soon counts for less each time, across incidents: half after once, a quarter
+        # after twice, getting back to full as it stays quiet (the count halves every hour). A presence sensor that
+        # picks up the neighbours every five minutes fades to nothing instead of holding an incident open forever.
+        repeat = 1.0
+        if rule_id not in REPEAT_EXEMPT and entity_id:
+            level = self.habituation(entity_id, now)
+            self._habituation[entity_id] = (level + 1, now)
+            repeat = REPEAT_FACTOR**level
+            if base * repeat < MIN_CONTRIBUTION:
+                self.skipped = f"it went off {level:.0f} times or so in the last hours; SIEM is used to it"
+                return None
         incident = self._incident_for(now, mode, night, room, allow_open)
         if incident is None:
             return None
@@ -241,11 +266,11 @@ class IncidentEngine:
         ]
         factor = chain_factor(self._chains, previous, rule_id)
         # A sign repeated in the same incident counts for less each time: one sensor going on and on is one sign.
-        if rule_id not in REPEAT_EXEMPT:
-            repeats = sum(
-                1 for c in incident.contributions if c.points > 0 and c.rule_id == rule_id and (c.entity_id == entity_id or rule_id in REPEAT_BY_RULE)
-            )
-            factor *= max(REPEAT_FLOOR, REPEAT_FACTOR**repeats)
+        # Someone in a room goes by the rule as well: motion in three rooms from one pet is one sign.
+        if rule_id in REPEAT_BY_RULE:
+            others = sum(1 for c in incident.contributions if c.points > 0 and c.rule_id == rule_id and c.entity_id != entity_id)
+            repeat *= max(REPEAT_FLOOR, REPEAT_FACTOR**others)
+        factor *= repeat
         contribution = Contribution(rule_id, base * factor, now, entity_id, room, detail, factor)
         self._append(incident, contribution, now)
         if incident.room is None and room:

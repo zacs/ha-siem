@@ -146,12 +146,16 @@ DEFAULT_CHAINS: tuple[Chain, ...] = (
 PROBING: frozenset[str] = frozenset(
     {"gate_opened", "outbuilding_opened", "door_csi_motion", "exterior_door_opened", "manual_unlock", "pin_not_allowed", "keypad_lockout"}
 )
-# The same sensor again in one incident counts for less each time: half, then a quarter, then an eighth. A chatty
-# presence sensor firing every five minutes is one sign repeated. Someone in a room goes by the rule rather than the
-# sensor: motion in three rooms from one pet is one sign too. A second door is new evidence, and counts in full. Break
-# glass sets its own points, and offline sensors already count once. Someone outside is the exception: it counts once
-# per ten minutes at most, and someone who stays out there is meant to build up, slowly, to a verify and no further.
+# The same sensor going off again soon counts for less each time, across incidents: REPEAT_FACTOR to the power of how
+# many times it went off lately, each of those counting half as much every HABITUATION_HALF_LIFE_S. A presence sensor
+# picking up the neighbours every five minutes is one sign repeated, and fades to nothing; a door opened once this
+# morning counts nearly in full again by evening. Someone in a room also goes by the rule within an incident: motion
+# in three rooms from one pet is one sign too (down to REPEAT_FLOOR). A second door is new evidence, and counts in
+# full. Break glass sets its own points, and offline sensors already count once. Someone outside is the exception: it
+# counts once per ten minutes at most, and someone who stays out there is meant to build up, slowly, to a verify and
+# no further.
 REPEAT_FACTOR = 0.5
+HABITUATION_HALF_LIFE_S = 3600.0
 REPEAT_FLOOR = 0.125
 REPEAT_EXEMPT: frozenset[str] = frozenset({"manual_unlock", "sensor_offline", "hub_offline", "return_visit", "exterior_occupied"})
 REPEAT_BY_RULE: frozenset[str] = frozenset({"interior_occupied"})

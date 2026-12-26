@@ -44,11 +44,13 @@ the [releases page](https://github.com/zacs/ha-siem/releases).
   the intruder stood still. Someone arriving or let in still brings it down at
   once, and the alarm trigger still follows the score, since the panel latches
   by itself. A score hovering at a threshold no longer alerts again and again.
-- **The same sensor again counts for less.** Within an incident a sensor's
-  second sign counts half, then a quarter, then an eighth, so one chatty sensor
-  no longer piles up an alert from many small scores. Someone in a room goes by
-  the rule, so motion in three rooms from a pet is a deter at most. Someone
-  outside still builds up in full.
+- **The same sensor again counts for less.** A sensor going off again soon
+  counts half, then a quarter, and so on, across incidents; each time counts
+  half as much an hour later. A presence sensor that sees the neighbours every
+  five minutes makes one deter, then fades to nothing and lets the incident
+  close, instead of holding it open forever. Someone in a room also goes by the
+  rule, so motion in three rooms from a pet is a deter at most. Someone outside
+  still builds up in full.
 - **Breaking: weights belong to sensors.** A label moves the one or two sensors
   that drove the incident, not every rule in it, so one false alarm from a
   bouncing contact no longer blunts every door. The floor rose from 0.3 to 0.5,

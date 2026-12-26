@@ -695,7 +695,8 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         if contribution is None:
             base = self.rules[rule_id].points_for(self.house_mode, self.night) if points is None else points
-            self._skip(entity_id, rule_id, f"{self.scoring} gives it 0 points" if base <= 0 else "a weak source alone can't open an incident")
+            why = self.engine.skipped or (f"{self.scoring} gives it 0 points" if base <= 0 else "a weak source alone can't open an incident")
+            self._skip(entity_id, rule_id, why)
             return False
         if rule_id == "exterior_door_opened":
             self._entry_at = now

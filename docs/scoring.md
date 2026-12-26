@@ -56,11 +56,15 @@ about eight minutes if the intruder stood still. A resident or guest arriving,
 or someone let in, brings the tier down with the score at once. The alarm
 trigger follows the score, not the held tier: the panel latches by itself.
 
-The same sensor again in one incident counts for less each time: half, then a
-quarter, then an eighth. A chatty presence sensor going off every five
-minutes is one sign repeated, not new evidence. Someone in a room goes by the
-rule rather than the sensor, so motion in three rooms (one pet, with motion
-sensors not set to weak) is a deter at most. A second door, a light in
+The same sensor going off again soon counts for less each time: half after
+once, a quarter after twice, and so on, across incidents. Each time it went
+off counts half as much an hour later, so a sensor that has been quiet for a
+few hours counts in full again. A chatty presence sensor going off every five
+minutes (one that picks up the neighbours through a wall) is one sign
+repeated: in an empty house it makes one deter, peaking around 66, then fades
+to nothing while it keeps going, and the incident closes. Someone in a room
+also goes by the rule rather than the sensor, so motion in three rooms (one
+pet, with motion sensors not set to weak) is a deter at most. A second door, a light in
 another room or a drawer is new evidence and counts in full. Someone outside
 is the exception, since someone hanging around is meant to build up, slowly;
 so are break glass, outages and coming back, which count once anyway.

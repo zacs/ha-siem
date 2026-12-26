@@ -2002,3 +2002,15 @@ async def test_a_chatty_presence_sensor_is_turned_down_by_itself(house, freezer)
     for _ in range(60):
         await home.wait(86400)
     assert home.coordinator.store.weights["binary_sensor.kitchen_presence"] > 0.98
+
+
+async def test_a_presence_sensor_that_sees_the_neighbours_all_evening(house, freezer):
+    """The kitchen's presence sensor picks up the neighbours' stairwell every five minutes for four hours in an empty
+    house. One deter, then SIEM is used to it: the incident fades and closes, and no other opens."""
+    home = await house()
+    await home.vacation()
+    for _ in range(48):
+        await home.pulse("binary_sensor.kitchen_presence")
+        await home.wait(305)
+    assert home.alerts == ["deter"]
+    assert home.coordinator.engine.current is None
