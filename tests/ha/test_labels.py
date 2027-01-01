@@ -93,15 +93,15 @@ async def test_a_phone_button_after_a_restart(hass, freezer, labelled):
     flip(hass, "binary_sensor.back_door")
     await hass.async_block_till_done()
     incident_id = entry.runtime_data.incident_id
+    # A reload left the incident unfinished: it carries on, and a button pressed for it still lands.
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
-    assert entry.runtime_data.engine.find(incident_id) is None
+    assert entry.runtime_data.incident_id == incident_id
     # The phone's app is logged in as Zac, whose person entity names who pressed it.
     hass.states.async_set("person.zac", "home", {"friendly_name": "Zac", "user_id": "abc123"})
     hass.bus.async_fire("mobile_app_notification_action", {"action": f"SIEM_LABEL_THATS_ME|{incident_id}"}, context=Context(user_id="abc123"))
     await hass.async_block_till_done()
-    stored = next(i for i in entry.runtime_data.store.incidents if i["id"] == incident_id)
-    assert stored["labels"] == ["thats_me"]
+    assert entry.runtime_data.engine.find(incident_id).labels == ["thats_me"]
     assert labelled[0]["incident_id"] == incident_id and labelled[0]["entities"] == ["binary_sensor.back_door"]
     assert labelled[0]["by"] == "Zac"
     assert hass.states.get("event.siem_incident").attributes["event_type"] == "labelled"

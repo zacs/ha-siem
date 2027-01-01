@@ -54,13 +54,12 @@ automation:
     description: Tells more phones about SIEM incidents nobody has answered.
     mode: parallel
     max: 20
-    # The first time an incident reaches a tier.
+    # An incident changing tier; the condition picks the first time it reaches a tier you picked.
     triggers:
       - trigger: event
         event_type: siem_incident
         event_data:
           kind: tier_changed
-          previous_tier: none
     variables:
       # EDIT: the phones to escalate to, from Developer tools > Actions.
       escalate_to:
@@ -68,8 +67,9 @@ automation:
       # EDIT: minutes to wait for an answer, before escalating and again before
       # script.siem_still_unanswered.
       wait_minutes: 5
-      # EDIT: incidents that reach these tiers are escalated when unanswered.
-      tiers: [verify, deter, alarm]
+      # EDIT: incidents that reach these tiers are escalated when unanswered. Nobody has to answer anything, so
+      # escalating every verify would page these phones for every door: alarm only, unless you want more.
+      tiers: [alarm]
       incident: "{{ trigger.event.data }}"
       incident_id: "{{ incident.incident_id }}"
       label_names:
@@ -79,7 +79,12 @@ automation:
         guest: Guest
     conditions:
       - condition: template
-        value_template: "{{ incident.tier in tiers }}"
+        # The first time the incident reaches the lowest tier picked, or any above it: an incident that climbs from verify
+        # to alarm is escalated at alarm when only alarm is picked.
+        value_template: >-
+          {%- set order = ['none', 'verify', 'deter', 'alarm'] %}
+          {%- set picked = order | select('in', tiers) | list %}
+          {{ picked | count > 0 and order.index(incident.tier) >= order.index(picked[0]) > order.index(incident.previous_tier) }}
     actions:
       # An alarm doesn't wait. A condition at this level ends the run, so an answer stops everything below.
       - wait_for_trigger:

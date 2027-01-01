@@ -1189,8 +1189,11 @@ async def test_the_cleaners_day_on_a_workday_sensor(house, freezer):
     freezer.move_to("2026-10-22 09:00:00-07:00")
     await home.wait(30)
     assert home.mode == "vacant", "service mode ended with the sensor"
+    # Nobody explained the back door at 1 a.m. yesterday, so the house is still a little suspicious: a door on its own
+    # would be a verify, but after that it is a deter.
     await home.physical("binary_sensor.back_door")
-    assert home.alerts == ["deter", "verify"]
+    assert home.rules() == ["return_visit", "exterior_door_opened"]
+    assert home.alerts == ["deter", "deter"]
 
 
 async def test_guests_staying_on_a_helper_and_on_the_calendar(house, freezer):
@@ -1891,8 +1894,9 @@ async def test_why_someone_let_in_stopped_counting_goes_with_its_own_change(hous
 
 
 async def test_an_alarm_holds_after_the_burglar_goes_still(house, freezer):
-    """The burglar comes in by day and then stands still. The score drops below alarm in about eight minutes, which
-    lets the panel's trigger go (the panel latches by itself), but the incident stays an alarm for half an hour."""
+    """The burglar comes in by day and then stands still. The score drops below alarm in about eight minutes and below
+    deter in about eighteen, which lets the panel's trigger go (the panel latches by itself), but the incident stays an
+    alarm for half an hour."""
     home = await house()
     await home.vacation()
     freezer.move_to("2026-10-21 10:15:00-07:00")
@@ -1900,8 +1904,10 @@ async def test_an_alarm_holds_after_the_burglar_goes_still(house, freezer):
     await home.pulse("binary_sensor.kitchen_presence")
     await home.wait(60)
     assert home.trigger
-    await home.wait(15 * 60)
-    assert not home.trigger, "the trigger follows the score"
+    await home.wait(10 * 60)
+    assert home.trigger, "below alarm, but not calm yet"
+    await home.wait(10 * 60)
+    assert not home.trigger, "the trigger goes once the score is back below deter"
     assert home.coordinator.tier == "alarm"
     await home.wait(30 * 60)
     assert home.coordinator.tier == "deter"
@@ -2014,3 +2020,97 @@ async def test_a_presence_sensor_that_sees_the_neighbours_all_evening(house, fre
         await home.wait(305)
     assert home.alerts == ["deter"]
     assert home.coordinator.engine.current is None
+
+
+# --- Eventual security ------------------------------------------------------------------------------------------------
+
+
+async def test_a_door_and_then_a_motion_sensor_sets_off_the_panel(house, freezer):
+    """The back door of the empty house, then the hall's motion sensor a minute later: 83, an alarm. In the minute's
+    grace before the trigger the score decays to 79, but nobody came home to explain it: the trigger turns on."""
+    home = await house()
+    await home.vacation()
+    freezer.move_to("2026-10-21 10:15:00-07:00")
+    await home.physical("binary_sensor.back_door")
+    await home.wait(60)
+    await home.pulse("binary_sensor.hall_motion")
+    assert home.alerts[-1] == "alarm" and not home.trigger
+    await home.wait(60)
+    assert home.score < 80
+    assert home.trigger
+
+
+async def _night_visit(home, day: int, *entity_ids: str) -> None:
+    """At 1 a.m. on the given October day, someone at the empty house; then the incident runs its course."""
+    home.freezer.move_to(f"2026-10-{day} 01:00:00-07:00")
+    await home.wait(30)
+    await home.pulse(*entity_ids)
+
+
+async def _fade(home) -> None:
+    for _ in range(8):
+        await home.wait(1800)
+    assert home.coordinator.engine.current is None
+
+
+async def test_a_week_of_casing_makes_a_door_an_alarm(house, freezer):
+    """Someone tries the side gate on Monday night, the storage box on Tuesday, the gate again on Wednesday: each a
+    verify or a deter, each growing. On Thursday night the back door opening on its own, a deter in a calm week, is
+    an alarm."""
+    home = await house()
+    await home.vacation()
+    await _night_visit(home, 20, "binary_sensor.side_gate")
+    assert home.alerts == ["verify"]
+    await _fade(home)
+    await _night_visit(home, 21, "binary_sensor.stairs_storage")
+    assert home.rules() == ["return_visit", "outbuilding_opened"] and home.alerts[-1] == "deter"
+    tuesday = home.score
+    await _fade(home)
+    await _night_visit(home, 22, "binary_sensor.side_gate")
+    assert home.alerts[-1] == "deter" and home.score > tuesday, "coming back again counts for more"
+    await _fade(home)
+    assert home.hass.states.get("sensor.siem_suspicion").state != "0"
+    await _night_visit(home, 23, "binary_sensor.back_door")
+    assert home.rules() == ["return_visit", "exterior_door_opened"]
+    assert home.alerts[-1] == "alarm"
+    await home.wait(60)
+    assert home.trigger
+
+
+async def test_a_door_at_night_in_a_calm_week_is_a_deter(house, freezer):
+    home = await house()
+    await home.vacation()
+    await _night_visit(home, 23, "binary_sensor.back_door")
+    assert home.rules() == ["exterior_door_opened"] and home.alerts == ["deter"]
+
+
+async def test_the_fox_every_night_adds_no_suspicion(house, freezer):
+    """A fox crosses the back yard every night, setting off its motion sensor again and again for half an hour. Someone
+    merely seen outside makes the house no more suspicious, and the sensor going on and on is turned down. A gate the
+    sixth night counts as it would in a calm week."""
+    home = await house()
+    await home.vacation()
+    for day in range(20, 25):
+        home.freezer.move_to(f"2026-10-{day} 01:00:00-07:00")
+        await home.wait(30)
+        for _ in range(4):
+            await home.pulse("binary_sensor.backyard_motion")
+            await home.wait(610)
+        await _fade(home)
+    assert home.coordinator.suspicion.level(home.coordinator.now()) == 0
+    await _night_visit(home, 25, "binary_sensor.side_gate")
+    assert home.rules() == ["gate_opened"]
+
+
+async def test_a_false_alarm_takes_back_what_it_added(house, freezer):
+    """The gate on Monday night was the neighbour fetching a ball. Labelling it takes it out of the house suspicion."""
+    home = await house()
+    await home.vacation()
+    await _night_visit(home, 20, "binary_sensor.side_gate")
+    incident = home.coordinator.incident_id
+    await _fade(home)
+    assert home.coordinator.suspicion.level(home.coordinator.now()) > 0
+    home.coordinator.label("false_alarm", incident)
+    assert home.coordinator.suspicion.level(home.coordinator.now()) == 0
+    await _night_visit(home, 21, "binary_sensor.side_gate")
+    assert home.rules() == ["gate_opened"]

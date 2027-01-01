@@ -94,7 +94,11 @@ in bed; with nobody home, it's inside the night window.
 | Someone at the side gate at 3 a.m. just as the house-sitter's phone rejoins the Wi-Fi | Guest, night | The score stands: the house-sitter was inside all along, so the phone explains nothing |
 | A window at 2:30 a.m. with the family asleep, as a phone rejoins the Wi-Fi | Family, night | Deter, and the score stands: a phone rejoining isn't someone coming home |
 | A window and then motion at 2:30 a.m., with guest mode forced and forgotten | Guest, night | Deter, then alarm: a forced guest mode still has its night |
-| A burglar comes in by day, then stands still | Vacant | Alarm, held for half an hour after the score drops; the trigger follows the score |
+| A burglar comes in by day, then stands still | Vacant | Alarm, held for half an hour after the score drops; the trigger goes once the score is below deter |
+| The back door, then the hall's motion sensor a minute later | Vacant | Alarm at 83; the trigger a minute later, though the score has decayed to 79 |
+| Someone tries the gate Monday night, the storage box Tuesday, the gate Wednesday | Vacant, night | Verify, then a deter, then a stronger deter: the house suspicion grows |
+| The back door on Thursday night, after that week | Vacant, night | Alarm: a deter in a calm week, plus the week's suspicion |
+| A fox crosses the back yard every night | Vacant, night | A verify at most, and no suspicion: someone merely seen outside isn't a visit |
 | Motion in three rooms from a pet, sensors left at medium | Vacant | Deter at most: motion again counts half |
 | A presence sensor goes off by itself every few minutes | Vacant | Deter, each time counting for less; afterwards the sensor is turned down a little, and drifts back over months |
 | A presence sensor sees the neighbours every five minutes all evening | Vacant | One deter, then nothing: the incident closes while it keeps going |

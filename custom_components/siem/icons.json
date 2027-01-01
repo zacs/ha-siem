@@ -24,6 +24,9 @@
           "family": "mdi:home-heart"
         }
       },
+      "suspicion": {
+        "default": "mdi:eye-outline"
+      },
       "recommended_alarm_mode": {
         "default": "mdi:shield-home"
       }

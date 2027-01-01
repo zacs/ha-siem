@@ -41,7 +41,7 @@ anything act on them.
 - **It builds up slowly, and calms down slowly.** A single odd event stays
   small. Several together climb quickly. Once an alert level is reached, it
   stays there for 30 minutes after things go quiet, then steps down one level
-  at a time.
+  at a time. See [How suspicion builds](#how-suspicion-builds).
 - **Repeats don't pile up.** The same sensor going off again and again counts
   for less each time, so a jumpy motion sensor or a pet walking from room to
   room can't set off the alarm on its own.
@@ -55,9 +55,10 @@ anything act on them.
   hour while nobody's home counts a little. A whole hub going offline at once
   (say, a Zigbee stick) counts a lot when nobody's home or everyone's asleep,
   because everything on it has gone blind.
-- **It remembers visits for a week.** Someone trying the gate on Monday and the
-  shed on Tuesday makes a door on Wednesday count for more. Casing a house
-  over several days looks different from a one-off.
+- **It gets more suspicious over days.** Someone trying the gate on Monday and
+  the shed on Tuesday makes a door on Wednesday count for more, and after a
+  week of it, a door at night is an alarm on its own. Casing a house over
+  several days looks different from a one-off.
 
 ## What you need
 
@@ -117,7 +118,8 @@ Two things live outside setup:
 - **Setting off your alarm.** Add `binary_sensor.siem_alarm_trigger` to your
   alarm panel as an always-on sensor (in Alarmo, type *other*). It turns on
   after an incident has stayed at alarm for a minute. That minute gives a
-  phone that's slow to say you're home the time to call it off.
+  phone that's slow to say you're home the time to call it off. It stays on
+  until the score is back below deter.
 
 ## Blueprints
 
@@ -158,6 +160,27 @@ never count against you: SIEM sees that Home Assistant did it.
 **Upgrading from 0.0.6?** Long sensor outages now have their own *Sensor
 outages* alert. If you picked the phone blueprint's *Alerts* yourself, add it,
 or you'll stop hearing about them.
+
+## How suspicion builds
+
+No single event has to be decisive. Suspicion builds on three time scales, all
+by itself:
+
+- **Minutes: things that go together.** A door, then someone inside, then a
+  light: each counts for more after the one before. This is the score below,
+  and it's what reaches *alarm* during a break-in.
+- **Half an hour: it doesn't let go quickly.** Once an incident reaches a
+  level, it stays there for 30 minutes after things go quiet, so an intruder
+  who stands still doesn't end the alarm.
+- **Days: it remembers.** Every incident while the house is empty or
+  everyone's asleep leaves a little suspicion behind, which halves every two
+  days. Different kinds of sign add up (a gate, then a shed, then a door
+  handle); the same thing again and again doesn't (the fox in the yard every
+  night). The next time someone tries the house, that suspicion is added to
+  the score. `sensor.siem_suspicion` shows it.
+
+It never goes the other way on its own: a suspicious week makes the next real
+event count for more, but can't raise an alert when nothing is happening.
 
 ## How scoring works
 
@@ -232,7 +255,8 @@ The detail is in:
 | `select.siem_house_mode_override` | Force a mode, or `auto` |
 | `sensor.siem_recommended_alarm_mode` | `armed_away`, `armed_night`, `armed_home` or `disarmed` |
 | `binary_sensor.siem_night` | On when SIEM treats it as night: from your bedtime sensor or alarm panel when the family is home, otherwise from the night window. See [Night](docs/scoring.md#night) |
-| `binary_sensor.siem_alarm_trigger` | On once an incident's score has stayed at alarm for a minute, until the score drops below it |
+| `sensor.siem_suspicion` | How suspicious the last few days have been, 0 to 100, with each kind of sign in `kinds` |
+| `binary_sensor.siem_alarm_trigger` | On once an incident has stayed at alarm for a minute without anyone arriving home, until the score drops below deter |
 | `select.siem_label_last_incident` | Answer the open or most recent incident (optional) |
 | `event.siem_incident` | `opened`, `tier_changed`, `closed` and `labelled`, for automations built in the UI |
 

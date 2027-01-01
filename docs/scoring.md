@@ -53,8 +53,14 @@ and holds for 30 minutes after the score was last at it (**Tier hold** in
 **Configure**), then steps down one tier at a time, 30 minutes each. Without
 the hold, a door and then someone inside would fall from alarm to deter in
 about eight minutes if the intruder stood still. A resident or guest arriving,
-or someone let in, brings the tier down with the score at once. The alarm
-trigger follows the score, not the held tier: the panel latches by itself.
+or someone let in, brings the tier down with the score at once.
+
+The alarm trigger turns on once an incident has held the alarm tier for a
+minute, unless a resident or guest arrived or someone was let in meanwhile:
+that minute is for a phone that reports home a little late. The score decays a
+little in that minute (a door and then a motion sensor, at 83, is 79 a minute
+later), which doesn't matter. The trigger then stays on until the score is
+back below deter, not the held tier: the panel latches by itself.
 
 The same sensor going off again soon counts for less each time: half after
 once, a quarter after twice, and so on, across incidents. Each time it went
@@ -95,7 +101,7 @@ trouble scores. At night it watches the house again; see below. Rules marked
 | `keypad_lockout` | 40, 40, 40, 30, 30 | A lock reports a keypad lockout after repeated bad codes; one wrong code does not count, and few locks send this |
 | `sensor_offline` | 15, 0, 0, 0, 0 | A door, window, motion or Wi-Fi motion sensor, or a lock, stays unavailable for half an hour, or is newly unavailable when Home Assistant starts and stays so. One back sooner doesn't matter: a battery swap, a re-pair, an update. One sensor alone stays below verify; more in the same incident add two thirds as much again, once. The same sensor counts at most once an hour, and an outage already known before a restart isn't counted again. An entity removed from Home Assistant isn't offline: it's left out, and a repair lists it |
 | `hub_offline` | 50, 0, 0, 0, 30 | A hub goes offline: 80% or more of the sensors one integration provides (a Zigbee or Z-Wave stick, a bridge, an MQTT broker), at least four of them, unavailable for five minutes. Every sensor on it is blind, which is when nothing else can score: a log source gone silent. Its sensors don't count again one by one, and it counts once until most of them are back, restarts included |
-| `return_visit` | 20, 0, 0, 0, 20 | Someone probes the house (a gate, a shed, a door, the Wi-Fi motion at a door, a lock) within a day of an earlier visit, or for the third time in a week; see [Coming back](#coming-back) |
+| `return_visit` | 30, 0, 0, 0, 30 | Someone probes the house (a gate, a shed, a door, the Wi-Fi motion at a door, a lock) while it's empty or at night, after other incidents in the last few days. Scores the [house suspicion](#coming-back), up to these points |
 
 ## Someone in a room
 
@@ -182,14 +188,44 @@ or a gate, a shed, someone seen outside or a keypad lockout.
 
 Each visit on its own may stay a verify or less: a gate at 1 a.m., the shed
 the night after. Someone coming back is casing the house, which is what
-traditional security monitoring watches for over days, not minutes. SIEM
-remembers, for a week, every incident in an empty house or at night that
-had someone probing the house: a gate, a shed or storage box, an exterior
-door, the Wi-Fi motion at a door, a key, a disabled code or a keypad lockout.
-When one of those happens again within a day of a visit, or with two visits
-already that week, `return_visit` adds 20 points to the incident: enough to
-make what would have been a verify a deter. Someone merely seen outside
-doesn't make a visit, so the fox in the yard every night doesn't either.
+traditional security monitoring watches for over days, not minutes. IT
+security tools do it by keeping a risk score against each computer for a day
+or a week, and counting different kinds of trouble rather than the same thing
+again and again. SIEM keeps one for the house: the *house suspicion*, in
+`sensor.siem_suspicion`.
+
+Every incident in an empty house or at night adds to it when it closes, once
+for each kind of sign it held, however many times that sign went off:
+
+| Kind | Rules | Adds | At most |
+| --- | --- | --- | --- |
+| Perimeter | `gate_opened`, `outbuilding_opened`, `door_csi_motion` | 15 | 30 |
+| Entry | `exterior_door_opened` | 20 | 40 |
+| Inside | `interior_occupied`, `interior_door_opened`, `light_physical`, `appliance_on`, `water_flow`, `load_residual` | 20 | 40 |
+| Lock | `manual_unlock`, `pin_not_allowed`, `keypad_lockout` | 20 | 40 |
+| Outage | `sensor_offline`, `hub_offline` | 10 | 20 |
+| Outside | `exterior_occupied`, only alongside another kind | 5 | 10 |
+
+It halves every two days, and tops out at 100. Each kind has a ceiling, so the
+same thing every night saturates and variety keeps adding: a gate one night,
+the shed the next and a door handle the one after add up to far more than the
+gate three times. Someone merely seen outside adds nothing on their own, so
+the fox in the yard every night doesn't either.
+
+What doesn't count: an incident that someone arriving home or let in
+explained; one labelled *False alarm*, *That's me* or *Guest* (a label after
+it closed takes back what it added); and one that was a single sensor going
+off again and again, the chatty sensor below, unless other kinds of sign in
+the last few days say it isn't alone.
+
+When someone probes the house again (a gate, a shed or storage box, an
+exterior door, the Wi-Fi motion at a door, a key, a disabled code or a keypad
+lockout) while it's empty or at night, with the suspicion at 5 or more,
+`return_visit` adds the suspicion to the incident, up to 30 points, once.
+A gate at 1 a.m. is a verify (45); the next night a deter (56); the night
+after a stronger one (63). After a week of casing, a door opening at night in
+an empty house (60, a deter in a calm week) is an alarm. Suspicion never
+raises an alert by itself: something has to happen now.
 
 ## Suppressors
 
@@ -237,7 +273,9 @@ break-in.
 Without any labels, SIEM turns a chatty sensor down by itself. When an
 incident closes unlabelled without reaching alarm, and one sensor made half
 its points or more going off three times or more, that sensor's weight goes
-down by 5%. A door that opened once is left alone. Every weight, however it
+down by 5%. Not in an empty house or at night when other kinds of sign in the
+[house suspicion](#coming-back) are 10 or more: then it isn't chatty, it's
+someone coming back. A door that opened once is left alone. Every weight, however it
 moved, drifts back towards 1.0, halving the distance every 30 days, so a
 sensor turned down last winter is trusted again once it has been quiet.
 
@@ -382,9 +420,8 @@ as a hand unlock, so SIEM goes by what came before it:
   the family home and awake. A `break_glass` alert goes out with it. Guest and
   service modes expect someone with a key, so it scores nothing there.
 
-`manual_unlock` scores whatever it takes to reach that tier and hold it through
-the minute's grace before the alarm trigger, whatever the labels have done to
-its weight, and never less than its points in the table. A resident whose
+`manual_unlock` scores whatever it takes to reach that tier, whatever the
+labels have done to its weight, and never less than its points in the table. A resident whose
 phone reports home in that minute still brings the score down before the
 trigger turns on. Set a mode's points to 0 to turn break glass off for it.
 

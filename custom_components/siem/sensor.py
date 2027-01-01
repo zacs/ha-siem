@@ -49,6 +49,13 @@ DESCRIPTIONS: tuple[SiemSensorDescription, ...] = (
     SiemSensorDescription(key="incident", value_fn=lambda c: c.incident_id or "none", attrs_fn=_incident_attrs),
     SiemSensorDescription(key="house_mode", device_class=SensorDeviceClass.ENUM, options=list(HOUSE_MODES), value_fn=lambda c: c.house_mode),
     SiemSensorDescription(
+        key="suspicion",
+        native_unit_of_measurement="points",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda c: round(c.suspicion.level(c.now())),
+        attrs_fn=lambda c: {"kinds": {k: round(v, 1) for k, v in c.suspicion.levels(c.now()).items()}},
+    ),
+    SiemSensorDescription(
         key="recommended_alarm_mode", device_class=SensorDeviceClass.ENUM, options=list(ARM_MODES), value_fn=lambda c: c.recommended_arm
     ),
 )

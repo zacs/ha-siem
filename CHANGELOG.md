@@ -3,6 +3,53 @@
 Changes in each release, newest first. Releases before 0.0.5 are described on
 the [releases page](https://github.com/zacs/ha-siem/releases).
 
+## Unreleased
+
+### Added
+
+- **House suspicion: SIEM gets more suspicious over days, not just minutes.**
+  The score still works in minutes. Under it, a slow *suspicion* remembers
+  the last few days the way an IT SIEM keeps risk against a host. Every
+  incident in an empty house or at night adds to it as it closes, once for
+  each kind of sign it held (a gate or shed, a door or window, someone
+  inside, a lock, sensors offline, and someone outside alongside any of
+  those), and it halves every two days. Repeats of one kind saturate; variety
+  keeps adding. The next time someone probes the house, `return_visit` adds
+  the suspicion, up to 30 points. A gate every night climbs from verify to a
+  stronger deter each night; after a week of casing, a door opening at night
+  in an empty house is an alarm on its own. It never alerts by itself:
+  something has to happen now. See it in `sensor.siem_suspicion`.
+- **A restart no longer resets an incident.** The open incident, its held
+  tier and how used SIEM is to each sensor are saved as Home Assistant stops
+  or SIEM reloads, and picked up when it starts, if it was back within half
+  an hour. After longer, the incident has run its course and is closed as
+  SIEM starts.
+
+### Changed
+
+- **`return_visit` scores the house suspicion, up to 30 points,** instead of
+  a flat 20 for a visit within a day or the third in a week. The first
+  suspicion comes from visits 0.0.7 remembered.
+- **Chatty-sensor damping looks at the last few days.** A sensor that makes an
+  incident on its own, going off again and again, is still turned down, and
+  adds nothing to the suspicion. But not when other kinds of sign in the last
+  few days say it isn't alone: then it's someone coming back.
+- **A *False alarm*, *That's me* or *Guest* label takes back what the
+  incident added to the suspicion.**
+- **The escalation blueprint and package escalate alarms only by default.**
+  Nobody has to answer SIEM, so the old default paged the escalation phones
+  for every verify. An incident that climbs to a tier you picked is now
+  escalated when it gets there, not only one that starts there.
+
+### Fixed
+
+- **A door and then one motion sensor now sets off the alarm trigger.** That
+  scores about 83, an alarm, but the score decays about 4.5% in the minute's
+  grace before the trigger, so it fell back under 80 and the trigger never
+  turned on. The minute is now only for someone arriving home to explain it:
+  the trigger turns on after a minute at the alarm tier unless someone
+  arrived or was let in, and stays on until the score is back below deter.
+
 ## 0.0.7
 
 ### Added

@@ -81,9 +81,10 @@ DEFAULT_RULES: dict[str, Rule] = {
         # when nothing else can score. A deter in an empty house, a verify at night with people home; with anyone
         # trusted up and about it is their maintenance, or a power cut they can see.
         _rule("hub_offline", TAG_TAMPER, (50, 0, 0, 0, 30), "A hub went offline with all its sensors"),
-        # Someone back at the gate, the shed or a door within a day of the last time, or the third time in a week:
-        # casing the house. Enough to lift what would have been a verify to a deter.
-        _rule("return_visit", TAG_PERIMETER, (20, 0, 0, 0, 20), "Someone was back at the house after an earlier visit"),
+        # Someone probing the house again after the last few days had other incidents in an empty house or at night:
+        # casing it. Scores the house suspicion (see core/suspicion.py), up to these points: a door in an empty house
+        # at night is an alarm on its own after a week of visits, a gate a deter.
+        _rule("return_visit", TAG_PERIMETER, (30, 0, 0, 0, 30), "Someone was back at the house after other visits in the last few days"),
     )
 }
 
@@ -141,8 +142,8 @@ DEFAULT_CHAINS: tuple[Chain, ...] = (
     Chain("manual_unlock_then_any", frozenset({"manual_unlock"}), None, 2.0),
     Chain("hub_offline_then_entry", frozenset({"hub_offline"}), frozenset({"exterior_door_opened", "door_csi_motion", "interior_occupied"}), 1.5),
 )
-# Signs of someone probing the outside of the house. An incident with one of them, in an empty house or at night, is a
-# visit SIEM remembers for a week; a visit soon after another one scores return_visit.
+# Signs of someone probing the outside of the house. One of them in an empty house or at night, with the house
+# suspicion raised by earlier incidents, scores return_visit.
 PROBING: frozenset[str] = frozenset(
     {"gate_opened", "outbuilding_opened", "door_csi_motion", "exterior_door_opened", "manual_unlock", "pin_not_allowed", "keypad_lockout"}
 )
