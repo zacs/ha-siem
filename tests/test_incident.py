@@ -301,3 +301,25 @@ def test_a_sensor_going_off_every_five_minutes_fades_to_nothing():
     assert engine.skipped and "used to it" in engine.skipped
     back = engine.add("interior_occupied", mode="vacant", now=14 * 3600, entity_id="binary_sensor.dining_mmwave", points=50)
     assert back is not None and back.points > 40
+
+
+def test_snapshot_carries_an_open_incident_over_a_restart(engine):
+    engine.add("exterior_door_opened", mode="vacant", now=0, entity_id="binary_sensor.back")
+    engine.add("interior_occupied", mode="vacant", now=30, entity_id="binary_sensor.hall", points=30)
+    engine.evaluate(30)
+    data = engine.snapshot(60)
+    other = IncidentEngine(DEFAULT_RULES, EngineSettings(), {})
+    assert other.restore(data, 120, 1800)
+    assert other.current.id == engine.current.id and other.current.tier == "alarm"
+    assert other.score(120) == pytest.approx(engine.score(120))
+    # The door's habituation came too: opened again soon, it counts about half.
+    assert other.add("exterior_door_opened", mode="vacant", now=400, entity_id="binary_sensor.back").points == pytest.approx(21.05, abs=0.1)
+
+
+def test_a_long_restart_closes_the_incident(engine):
+    engine.add("exterior_door_opened", mode="vacant", now=0, entity_id="binary_sensor.back")
+    data = engine.snapshot(60)
+    other = IncidentEngine(DEFAULT_RULES, EngineSettings(), {})
+    assert not other.restore(data, 60 + 7200, 1800)
+    assert other.current is None
+    assert [e.kind for e in other.evaluate(60 + 7200)] == [EVENT_CLOSED]

@@ -81,13 +81,17 @@ def apply_label(weights: MutableMapping[str, float], sources: Iterable[str], lab
     return _move(weights, sources, LABEL_FACTORS.get(label, 1.0))
 
 
-def damp_noise(weights: MutableMapping[str, float], points: Mapping[str, float], counts: Mapping[str, int]) -> dict[str, tuple[float, float]]:
-    """Turn down the sensor that made most of a quiet incident, going off ``NOISE_REPEATS`` times or more; return what moved."""
+def noisy_sources(points: Mapping[str, float], counts: Mapping[str, int]) -> list[str]:
+    """Return the sensor that made half or more of an incident's points going off ``NOISE_REPEATS`` times or more, if one did."""
     total = sum(p for p in points.values() if p > 0)
     if total <= 0:
-        return {}
-    noisy = [e for e, p in points.items() if p / total >= NOISE_SHARE and counts.get(e, 0) >= NOISE_REPEATS]
-    return _move(weights, noisy, NOISE_FACTOR)
+        return []
+    return [e for e, p in points.items() if p / total >= NOISE_SHARE and counts.get(e, 0) >= NOISE_REPEATS]
+
+
+def damp_noise(weights: MutableMapping[str, float], points: Mapping[str, float], counts: Mapping[str, int]) -> dict[str, tuple[float, float]]:
+    """Turn down the sensor that made most of a quiet incident, going off ``NOISE_REPEATS`` times or more; return what moved."""
+    return _move(weights, noisy_sources(points, counts), NOISE_FACTOR)
 
 
 def heal(weights: MutableMapping[str, float], days: float) -> None:

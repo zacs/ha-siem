@@ -74,8 +74,9 @@ from .core.rules import (
     validate_rule_config,
     validate_settings,
 )
-from .core.scoring import TIER_ALARM, TIER_DETER, TIER_NONE, TIER_VERIFY, decay
-from .core.weights import LABELS, apply_label, damp_noise, effective_weight, heal, reset_weights, top_sources
+from .core.scoring import TIER_ALARM, TIER_DETER, TIER_NONE, TIER_VERIFY, decay, tier_rank
+from .core.suspicion import DAMP_SHIELD, SUSPICION_MIN, Suspicion, kinds_of
+from .core.weights import LABEL_REAL, LABELS, apply_label, damp_noise, effective_weight, heal, noisy_sources, reset_weights, top_sources
 from .digest import DigestRunner
 from .labels import async_handle_label
 from .store import SiemStore
@@ -168,6 +169,13 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.rules = validate_rule_config(entry.options.get(c.OPT_RULES))
         self.settings = validate_settings(entry.options.get(c.OPT_ENGINE))
         self.engine = IncidentEngine(self.rules, self.settings, store.weights)
+        # What the last few days add up to: the slow layer under the score. Before 0.0.8 only visits were kept.
+        self.suspicion = Suspicion()
+        if store.suspicion:
+            self.suspicion.restore(store.suspicion)
+        elif store.visits:
+            self.suspicion.seed_from_visits(store.visits, self.now())
+            store.suspicion, store.visits = self.suspicion.as_dict(), []
         self.occupancy = RoomOccupancy()
         self.outside = RoomOccupancy(window_s=c.OUTSIDE_WINDOW_S)
         self.outdoor_rooms = {r for r, room in self.rooms.items() if room.get(c.CONF_OUTDOORS, ent.is_exterior_area(room.get(c.CONF_NAME)))}
@@ -212,6 +220,9 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._alarm_cause: Context | None = None
         self._alarm_held = False
         self._alarm_timer: Callable[[], None] | None = None
+        # When, and in which incident, the alarm tier was reached: the minute's grace runs from then.
+        self._alarm_since = 0.0
+        self._alarm_incident: str | None = None
         self._last_let_in = -1e12
         # Night: whether the panel and the bedtime sensor say the household is in bed, and the order of events then.
         self._panel_asleep: bool | None = None
@@ -315,7 +326,12 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._refresh_mode(now)
         self._processed = (self.house_mode, self.night, self.night_window)
         self.recommended_arm = recommend_arm_mode(self.house_mode, self.night_window)
-        self.publish(now, force=True)
+        # Carry on with the incident a restart or reload interrupted, if it was short; a long one has run its course, and
+        # is closed now, announced.
+        if self.engine.restore(self.store.engine, now, self.settings.tier_hold_min * 60):
+            _LOGGER.debug("Carrying on with incident %s after a restart", self.engine.current.id)
+        self.store.engine = {}
+        self._process(now, force=True)
         # A sensor that died before a restart or reload never reports going offline; look once everything has loaded.
         self._unsubs.append(async_at_started(self.hass, self._seed_offline))
         self._unsubs.append(async_at_started(self.hass, self._announce_downtime_mode))
@@ -436,11 +452,14 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return {"unavailable": unavailable, "missing": sorted(self.missing)}
 
     async def async_stop(self) -> None:
-        """Drop every subscription, close an open incident (announcing it) and flush the store."""
+        """Drop every subscription, keep an open incident to carry on with after the restart, and flush the store."""
         for unsub in filter(None, [*self._unsubs, self._state_unsub, self._alarm_timer]):
             unsub()
         self._unsubs, self._state_unsub, self._alarm_timer = [], None, None
-        self._announce(self.engine.close_open(self.now()))
+        now = self.now()
+        self._announce(self.engine.evaluate(now))
+        self.store.engine = self.engine.snapshot(now)
+        self.store.suspicion = self.suspicion.as_dict()
         self.store.house_mode = self.modes.as_dict()
         self.store.offline = self.offline.as_dict()
         await self.store.async_save()
@@ -590,17 +609,28 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             async_dispatcher_send(self.hass, c.SIGNAL_INCIDENT_EVENT, event.kind, light)
 
     def _learn_from(self, incident: Incident) -> None:
-        """Remember a closed incident: a visit, if someone probed the house; and the chatty sensor, if one made it alone.
+        """Remember a closed incident in the house suspicion, and turn down the chatty sensor that made it alone.
 
-        Nobody has to label anything. An unlabelled incident that never reached alarm, mostly one sensor going off again
-        and again, turns that sensor down a little; weights drift back to 1.0 by themselves.
+        Only an incident in an empty house or at night adds to the suspicion. Nobody has to label anything. An unlabelled incident that never reached alarm, mostly one sensor going off again
+        and again, is that sensor being chatty: it adds nothing to the suspicion, and the sensor is turned down a little;
+        weights drift back to 1.0 by themselves. Unless other kinds of sign in the last few days say it isn't alone: then
+        it's someone coming back, and counts.
         """
-        if (incident.mode == MODE_VACANT or incident.night) and PROBING & set(incident.rule_ids()):
-            # From its first sign to its last: not to when it closed, which a held tier puts off.
-            self.store.add_visit(incident.started, incident.last_event)
-        if incident.labels or incident.peak_tier == TIER_ALARM:
-            return
+        now = self.now()
+        kinds = kinds_of(incident.rule_ids())
+        watched = incident.mode == MODE_VACANT or incident.night
         sources = {k: v for k, v in incident.source_points().items() if "." in k}
+        noisy = not incident.labels and incident.peak_tier != TIER_ALARM and bool(noisy_sources(sources, incident.source_counts()))
+        shielded = watched and self.suspicion.level(now, exclude=kinds) >= DAMP_SHIELD
+        explained = any(c.points < 0 for c in incident.contributions)
+        dismissed = bool(set(incident.labels) - {LABEL_REAL})
+        if watched and kinds and not explained and not dismissed and (shielded or not noisy):
+            incident.suspicion_added = self.suspicion.add(kinds, now)
+            self.store.suspicion = self.suspicion.as_dict()
+            self.store.add_incident(incident.as_dict())
+            _LOGGER.debug("Incident %s added to the house suspicion: %s, now %.0f", incident.id, incident.suspicion_added, self.suspicion.level(now))
+        if not noisy or shielded:
+            return
         if changes := damp_noise(self.engine.weights, sources, incident.source_counts()):
             _LOGGER.debug("Incident %s was mostly %s on its own; turned down: %s", incident.id, ", ".join(changes), changes)
             self.store.record_weight_changes(changes, self.now(), "noise", incident.id)
@@ -639,21 +669,31 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.create_task(self.alerts.async_handle(events, incident if renotify else None), "siem alerts")
 
     def _track_alarm(self, now: float) -> bool:
-        """Hold the alarm trigger back until the incident has stayed at the alarm tier for ALARM_GRACE_S.
+        """Turn the alarm trigger on once an incident has held the alarm tier for ALARM_GRACE_S, and off once it calms down.
 
-        A resident whose phone reports home a little after they walk in brings the score down with the arrival
-        before the panel goes off. Returns True when the trigger changed.
+        The minute is for a resident whose phone reports home a little after they walk in: their arrival explains the
+        incident and the trigger stays off. It is not for the score, which decays a little in that minute: a door and
+        then someone inside, at 83, is still a break-in at 79. Once on, the trigger stays on until the score is back
+        below deter, not the moment it dips under alarm. Returns True when the trigger changed.
         """
-        # The score, not the incident's held tier: the trigger is for the alarm panel, which latches by itself.
-        at_alarm = self.engine.live_tier(now) == TIER_ALARM
-        if not at_alarm:
-            if self._alarm_timer is not None:
-                self._alarm_timer()
-            self._alarm_timer, self._alarm_held = None, False
-        elif self._alarm_timer is None and not self._alarm_held:
-            self._alarm_cause = self.cause
-            self._alarm_timer = async_call_later(self.hass, c.ALARM_GRACE_S, self._alarm_due)
-        previous, self.alarm_trigger = self.alarm_trigger, at_alarm and self._alarm_held
+        incident = self.engine.current
+        live = self.engine.live_tier(now)
+        if self.alarm_trigger:
+            on = incident is not None and tier_rank(live) >= tier_rank(TIER_DETER) and not incident.explained_since(self._alarm_since)
+        elif self._alarm_held:
+            # The minute is up: the incident must still be at the alarm tier, and nobody must have explained it.
+            on = incident is not None and incident.id == self._alarm_incident and incident.tier == TIER_ALARM
+            on = on and not incident.explained_since(self._alarm_since)
+        else:
+            on = False
+        if not on:
+            self._alarm_held = False
+            if live == TIER_ALARM and self._alarm_timer is None and not self.alarm_trigger:
+                self._alarm_cause = self.cause
+                self._alarm_since = now
+                self._alarm_incident = incident.id if incident is not None else None
+                self._alarm_timer = async_call_later(self.hass, c.ALARM_GRACE_S, self._alarm_due)
+        previous, self.alarm_trigger = self.alarm_trigger, on
         return previous != self.alarm_trigger
 
     @callback
@@ -707,21 +747,23 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return True
 
     def _return_visit(self, rule_id: str, now: float, points: float | None) -> None:
-        """Score return_visit with ``rule_id`` when someone probed the house within a day, or twice within a week.
+        """Score return_visit with ``rule_id`` when the last few days already had incidents in an empty house or at night.
 
-        Each visit on its own may have been a verify or less; coming back is casing the house.
+        Each visit on its own may have been a verify or less; coming back is casing the house. It scores the house
+        suspicion, up to the rule's points: the more, and the more varied, the visits, the more it adds.
         """
         base = self.rules[rule_id].points_for(self.house_mode, self.night) if points is None else points
-        if base <= 0 or (self.house_mode != MODE_VACANT and not self.night):
+        cap = self.rules["return_visit"].points_for(self.house_mode, self.night)
+        if base <= 0 or cap <= 0 or (self.house_mode != MODE_VACANT and not self.night):
             return
         if self.engine.open_with(("return_visit",), now):
             return
-        visits = [end for _, end in self.store.visits if now - end <= c.VISIT_WEEK_S]
-        day = [end for end in visits if now - end <= c.VISIT_DAY_S]
-        if not day and len(visits) < 2:
+        level = self.suspicion.level(now)
+        if level < SUSPICION_MIN:
             return
-        detail = f"{len(visits)} earlier visit{'s' if len(visits) != 1 else ''} this week" + (", one in the last day" if day else "")
-        self.engine.add("return_visit", mode=self.house_mode, night=self.night, now=now, detail=detail)
+        kinds = ", ".join(k for k, v in sorted(self.suspicion.levels(now).items(), key=lambda kv: -kv[1]) if v >= 1)
+        detail = f"the last few days: {kinds} (suspicion {level:.0f})"
+        self.engine.add("return_visit", mode=self.house_mode, night=self.night, now=now, detail=detail, points=min(cap, level))
 
     def _skip(self, entity_id: str | None, rule_id: str | None, why: str) -> None:
         """Say at debug level why something SIEM looked at scored nothing."""
@@ -1372,8 +1414,13 @@ class SiemCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             incident.labels.append(label)
             changes = apply_label(self.engine.weights, top_sources(_stored_sources(stored)), label)
         self.store.record_weight_changes(changes, self.now(), label, incident.id)
+        if label != LABEL_REAL and incident.suspicion_added and incident.closed:
+            # It was nothing, or someone expected: what it added to the house suspicion is taken back.
+            self.suspicion.remove(incident.suspicion_added, incident.closed, self.now())
+            incident.suspicion_added = {}
+            self.store.suspicion = self.suspicion.as_dict()
         if stored is not None:
-            self.store.add_incident({**stored, "labels": list(incident.labels)})
+            self.store.add_incident({**stored, "labels": list(incident.labels), "suspicion_added": dict(incident.suspicion_added)})
         elif incident.closed:
             self.store.add_incident(incident.as_dict())
         _LOGGER.info("Incident %s labelled %s%s; weights changed: %s", incident.id, label, f" by {by}" if by else "", changes)

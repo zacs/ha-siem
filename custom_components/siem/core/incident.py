@@ -55,6 +55,12 @@ class Incident:
     tier_at: float = 0.0
     # A suppressor (someone arriving or let in) explained the incident: its tier follows the score down at once.
     release: bool = False
+    # What the incident added to the house suspicion when it closed, by kind of sign: a label saying it was nothing takes it back.
+    suspicion_added: dict[str, float] = field(default_factory=dict)
+
+    def explained_since(self, at: float) -> bool:
+        """Return True when a suppressor (someone arriving or let in) came in at or after ``at``."""
+        return any(c.points < 0 and c.at >= at for c in self.contributions)
 
     def rule_ids(self) -> list[str]:
         """Return the distinct positive rules in this incident, in order."""
@@ -94,6 +100,31 @@ class Incident:
             data = {**data, "mode": "family", "night": True}
         incident = cls(**{k: data[k] for k in fields if data.get(k) is not None})
         incident.labels, incident.timeline = list(data.get("labels") or []), list(data.get("timeline") or [])
+        incident.suspicion_added = {k: float(v) for k, v in (data.get("suspicion_added") or {}).items() if isinstance(v, (int, float))}
+        return incident
+
+    def snapshot(self) -> dict[str, Any]:
+        """Return everything needed to carry on with the open incident after a restart, contributions included."""
+        data = self.as_dict()
+        data.update(
+            contributions=[{**c.as_dict(), "points": c.points, "multiplier": c.multiplier} for c in self.contributions],
+            last_event=self.last_event, low_since=self.low_since, notified_score=self.notified_score, tier_at=self.tier_at, release=self.release,
+        )
+        return data
+
+    @classmethod
+    def from_snapshot(cls, data: dict[str, Any]) -> Incident:
+        """Rebuild the open incident a restart interrupted."""
+        incident = cls.from_dict(data)
+        incident.contributions = [
+            Contribution(c["rule"], float(c["points"]), float(c["at"]), c.get("entity_id"), c.get("room"), c.get("detail") or "", float(c.get("multiplier", 1.0)))
+            for c in data.get("contributions") or []
+        ]
+        incident.last_event = float(data.get("last_event") or incident.started)
+        incident.low_since = data.get("low_since")
+        incident.notified_score = data.get("notified_score")
+        incident.tier_at = float(data.get("tier_at") or incident.started)
+        incident.release = bool(data.get("release"))
         return incident
 
     def as_dict(self) -> dict[str, Any]:
@@ -101,7 +132,7 @@ class Incident:
         data = {k: getattr(self, k) for k in ("id", "started", "closed", "mode", "night", "room", "person", "tier", "peak_tier")}
         data.update(
             labels=list(self.labels), timeline=list(self.timeline), rules=self.rule_ids(), entities=self.entity_ids(), sources=self.source_points(),
-            peak_score=round(self.peak_score, 1),
+            peak_score=round(self.peak_score, 1), suspicion_added=dict(self.suspicion_added),
         )
         return data
 
@@ -303,6 +334,40 @@ class IncidentEngine:
         self.recent.append(incident)
         self.current = None
         self._pending.append(IncidentEvent(EVENT_CLOSED, incident, incident.tier, incident.tier))
+
+    def snapshot(self, now: float) -> dict[str, Any]:
+        """Return the open incident and how used SIEM is to each sensor, to carry on with after a restart."""
+        return {
+            "saved": now,
+            "current": self.current.snapshot() if self.current is not None else None,
+            "habituation": {k: [level, at] for k, (level, at) in self._habituation.items()},
+        }
+
+    def restore(self, data: Mapping[str, Any] | None, now: float, max_gap_s: float) -> bool:
+        """Carry on with what a restart interrupted, when SIEM was down no longer than ``max_gap_s``; return True when an incident was restored.
+
+        An incident left longer than that has run its course: it comes back only to be closed, with its closing announced.
+        Time the incident spent with SIEM down counts as quiet time, as it would have had SIEM been running.
+        """
+        data = data or {}
+        for key, value in (data.get("habituation") or {}).items():
+            if isinstance(value, list) and len(value) == 2 and all(isinstance(v, (int, float)) for v in value):
+                self._habituation[key] = (float(value[0]), float(value[1]))
+        snapshot = data.get("current")
+        if not isinstance(snapshot, Mapping):
+            return False
+        try:
+            incident = Incident.from_snapshot(dict(snapshot))
+        except (KeyError, TypeError, ValueError):
+            return False
+        if incident.closed is not None:
+            return False
+        self.current = incident
+        saved = data.get("saved")
+        if not isinstance(saved, (int, float)) or now - saved > max_gap_s:
+            self._close(incident, now)
+            return False
+        return True
 
     def close_open(self, now: float) -> list[IncidentEvent]:
         """Close the open incident now, as Home Assistant stops or SIEM reloads, and return the events to announce."""

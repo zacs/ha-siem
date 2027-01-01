@@ -19,10 +19,8 @@ MAX_INCIDENTS = 200
 MAX_WEIGHT_CHANGES = 200
 KEYS = (
     "weights", "weights_healed", "incidents", "weight_changes", "last_digest", "override", "override_since", "label_webhook", "house_mode",
-    "announced_mode", "offline", "empty_since", "visits",
+    "announced_mode", "offline", "empty_since", "visits", "suspicion", "engine",
 )
-# Visits (someone probing the house while it was empty or at night) are kept this long.
-VISIT_KEEP_S = 7 * 86400
 
 
 def _record(value: Any) -> dict[str, Any]:
@@ -50,8 +48,13 @@ class SiemStore:
         self.weights: dict[str, float] = {}
         # When the weights last drifted back towards 1.0.
         self.weights_healed: float | None = None
-        # When someone probed the house (a gate, a shed, a door, a lock) while it was empty or at night: (start, end).
+        # Before 0.0.8: when someone probed the house while it was empty or at night, (start, end). Read once, to seed the
+        # house suspicion that replaced it.
         self.visits: list[list[float]] = []
+        # The house suspicion: what the last few days add up to, by kind of sign.
+        self.suspicion: dict[str, Any] = {}
+        # The open incident and how used SIEM is to each sensor, as Home Assistant stopped: carried on with after a restart.
+        self.engine: dict[str, Any] = {}
         self.incidents: list[dict[str, Any]] = []
         self.weight_changes: list[dict[str, Any]] = []
         self.last_digest: str | None = None
@@ -89,6 +92,8 @@ class SiemStore:
         self.announced_mode = announced if announced in HOUSE_MODES else None
         self.offline = _record(data.get("offline"))
         self.empty_since = _stamp(data.get("empty_since"))
+        self.suspicion = _record(data.get("suspicion"))
+        self.engine = _record(data.get("engine"))
 
     def _data(self) -> dict[str, Any]:
         return {key: getattr(self, key) for key in KEYS}
@@ -111,11 +116,6 @@ class SiemStore:
         """Log what a label did to the weights, for the digest."""
         self.weight_changes += [{"at": at, "rule": r, "old": o, "new": n, "label": label, "incident_id": incident_id} for r, (o, n) in changes.items()]
         self.weight_changes = self.weight_changes[-MAX_WEIGHT_CHANGES:]
-        self.async_schedule_save()
-
-    def add_visit(self, started: float, ended: float) -> None:
-        """Remember a visit for a week."""
-        self.visits = [v for v in self.visits if ended - v[1] < VISIT_KEEP_S] + [[started, ended]]
         self.async_schedule_save()
 
     async def async_remove(self) -> None:

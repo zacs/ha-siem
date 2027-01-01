@@ -160,7 +160,10 @@ async def test_escalation_when_nobody_answers(hass, freezer):
     partner = async_mock_service(hass, "notify", "mobile_app_partner_phone")
     calls = async_mock_service(hass, "script", "call_the_neighbor")
     entry = await setup_siem(hass)
-    inputs = {"escalate_to": [phone(hass, "Partner Phone")], "wait": 5, "still_unanswered": [{"action": "script.call_the_neighbor"}]}
+    inputs = {
+        "escalate_to": [phone(hass, "Partner Phone")], "wait": 5, "tiers": ["verify", "deter", "alarm"],
+        "still_unanswered": [{"action": "script.call_the_neighbor"}],
+    }
     await use_blueprint(hass, "escalation", inputs)
     flip(hass, "binary_sensor.back_door")
     await nudge(hass)
@@ -180,7 +183,7 @@ async def test_escalation_when_nobody_answers(hass, freezer):
 async def test_an_answer_stops_the_escalation_and_an_alarm_skips_the_wait(hass, freezer):
     partner = async_mock_service(hass, "notify", "mobile_app_partner_phone")
     entry = await setup_siem(hass)
-    await use_blueprint(hass, "escalation", {"escalate_to": [phone(hass, "Partner Phone")], "wait": 5})
+    await use_blueprint(hass, "escalation", {"escalate_to": [phone(hass, "Partner Phone")], "wait": 5, "tiers": ["verify", "deter", "alarm"]})
     flip(hass, "binary_sensor.back_door")
     await nudge(hass)
     await nudge(hass, freezer, 60)
@@ -202,3 +205,20 @@ async def test_an_answer_stops_the_escalation_and_an_alarm_skips_the_wait(hass, 
     assert partner[-1].data["title"] == "SIEM: Real"
     assert partner[-1].data["message"] == "Alarm incident in Hall labelled Real by Zac."
     assert "actions" not in partner[-1].data["data"]
+
+
+async def test_escalation_by_default_is_for_alarms_only(hass, freezer):
+    """Nobody has to answer: a door alone, a verify, pages nobody. An incident that climbs to alarm is escalated then."""
+    partner = async_mock_service(hass, "notify", "mobile_app_partner_phone")
+    await setup_siem(hass)
+    await use_blueprint(hass, "escalation", {"escalate_to": [phone(hass, "Partner Phone")]})
+    flip(hass, "binary_sensor.back_door")
+    await nudge(hass)
+    await nudge(hass, freezer, 10 * 60)
+    assert partner == []
+    for entity_id in ("binary_sensor.kitchen_presence", "binary_sensor.fridge_door"):
+        flip(hass, entity_id)
+        await nudge(hass)
+    assert hass.states.get("sensor.siem_tier").state == "alarm"
+    await nudge(hass, until=lambda: partner)
+    assert partner[-1].data["title"] == "SIEM alarm: Kitchen, no answer"

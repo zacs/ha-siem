@@ -137,7 +137,7 @@ async def test_escalation_package_when_nobody_answers(hass, freezer):
     partner = async_mock_service(hass, "notify", "mobile_app_partner_phone")
     notes = async_mock_service(hass, "persistent_notification", "create")
     entry = await setup_siem(hass)
-    await load_package(hass, "siem_escalation")
+    await load_package(hass, "siem_escalation", tiers=["verify", "deter", "alarm"])
     flip(hass, "binary_sensor.back_door")
     await nudge(hass)
     incident_id = entry.runtime_data.incident_id
@@ -161,7 +161,7 @@ async def test_escalation_package_stops_at_an_answer(hass, freezer):
     partner = async_mock_service(hass, "notify", "mobile_app_partner_phone")
     notes = async_mock_service(hass, "persistent_notification", "create")
     entry = await setup_siem(hass)
-    await load_package(hass, "siem_escalation")
+    await load_package(hass, "siem_escalation", tiers=["verify", "deter", "alarm"])
     flip(hass, "binary_sensor.back_door")
     await nudge(hass)
     await nudge(hass, freezer, 60)

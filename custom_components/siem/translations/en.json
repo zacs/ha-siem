@@ -263,6 +263,14 @@
           "family": "Family"
         }
       },
+      "suspicion": {
+        "name": "Suspicion",
+        "state_attributes": {
+          "kinds": {
+            "name": "Kinds of sign"
+          }
+        }
+      },
       "recommended_alarm_mode": {
         "name": "Recommended alarm mode",
         "state": {

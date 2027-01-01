@@ -315,16 +315,35 @@ async def test_an_alert_shows_the_latest_events(hass, freezer):
     assert len(lines) == 14 and "binary_sensor.m13" in lines[-1]
 
 
-async def test_a_reload_closes_the_open_incident_and_says_so(hass, freezer, siem_events):
+async def test_a_reload_carries_on_with_the_open_incident(hass, freezer, siem_events):
+    """A restart or a reload in the middle of an incident doesn't reset it: the score, its tier and its hold carry on."""
     entry = await setup_siem(hass)
     flip(hass, "binary_sensor.back_door")
     await hass.async_block_till_done()
     incident = entry.runtime_data.incident_id
+    score = entry.runtime_data.score
     assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert not [data for kind, data in siem_events if kind == "siem_incident" and data["kind"] == "closed"]
+    assert entry.runtime_data.incident_id == incident and entry.runtime_data.tier == "verify"
+    assert entry.runtime_data.score == pytest.approx(score, abs=0.5)
+    assert hass.states.get("sensor.siem_incident").state == incident
+
+
+async def test_an_incident_left_over_a_long_restart_is_closed_and_says_so(hass, freezer, siem_events):
+    """Home Assistant was down for two hours: the incident it left has run its course, and is closed as SIEM starts."""
+    entry = await setup_siem(hass)
+    flip(hass, "binary_sensor.back_door")
+    await hass.async_block_till_done()
+    incident = entry.runtime_data.incident_id
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    freezer.tick(7200)
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     closed = [data for kind, data in siem_events if kind == "siem_incident" and data["kind"] == "closed"]
     assert [c["incident_id"] for c in closed] == [incident] and closed[0]["closed"] is not None
     assert entry.runtime_data.store.incidents[-1]["id"] == incident
+    assert entry.runtime_data.incident_id is None
 
 
 async def test_override_survives_a_reload(hass, freezer):

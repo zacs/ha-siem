@@ -162,7 +162,8 @@ ARRIVAL_EXPLAINS_S = 600
 # A tracker home again sooner than this after leaving is a phone dropping off the Wi-Fi, not someone arriving.
 ARRIVAL_AWAY_S = 600
 LET_IN_DEDUPE_S = 60
-# The alarm trigger turns on once an incident has held the alarm tier this long.
+# The alarm trigger turns on once an incident has held the alarm tier this long, unless someone arriving home or let in
+# explained it meanwhile; and stays on until the score is back below deter.
 ALARM_GRACE_S = 60
 # Night: the household is in bed while the picked panel is armed night. While it is arming, pending or triggered
 # it keeps what it was; any other armed or disarmed state means it is not. A bedtime source that is unavailable or
@@ -182,9 +183,6 @@ NIGHT_AFTER_ENTRY_S = 300
 # The doors and yard stay the household's at most this long after someone went out, came home or was let in, however
 # much keeps happening out there: suppression that the suppressed activity can renew forever is a way in.
 NIGHT_HOLD_MAX_S = 1800
-# Someone probing the house again within a day, or for the third time in a week, is casing it.
-VISIT_DAY_S = 86400
-VISIT_WEEK_S = 7 * 86400
 # Weights drift back towards 1.0, checked this often.
 HEAL_EVERY_S = 86400
 AI_TASK_TIMEOUT_S = 20

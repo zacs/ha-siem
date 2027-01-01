@@ -104,12 +104,14 @@ the incident, from a phone, a chat button or the device page.
 | --- | --- | --- |
 | Escalate to | | Phones that are told when nobody answers. |
 | Wait | 5 minutes | How long to wait for an answer before escalating. |
-| Tiers | Verify, deter, alarm | Incidents that reach these tiers are escalated. Drop *Verify* to escalate only the serious ones. |
+| Tiers | Alarm | Incidents that reach these tiers are escalated. Nobody has to answer SIEM, so escalating every verify would page these phones for every door; add *Deter* or *Verify* if you do answer and want a backup. |
 | Still unanswered | none | Actions to run if nobody answers within another wait after the escalation, such as a siren or a script that calls someone. |
 
 How it runs, for each incident:
 
-1. The incident first reaches a tier you picked. The clock starts.
+1. The incident first reaches a tier you picked (with only *Alarm* picked, an
+   incident that climbs from verify starts the clock when it gets to alarm).
+   The clock starts.
 2. If someone labels it within the wait, that's the end of it.
 3. If it climbs to alarm while waiting, it escalates at once. An incident that
    reaches alarm straight away doesn't wait at all.
